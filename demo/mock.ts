@@ -11,7 +11,7 @@ import type { InitResponse, IslandLink, LeaderboardRow, Mine, Puzzle, Standing }
 import { WEEKDAYS, dailyPoolLevel, playable } from '../src/shared/pool';
 import type { PoolLevel } from '../src/shared/pool';
 import { AIM_MOVES, STAY, createState, isGround, isValidMove, playTurn, runLevel } from '../src/shared/sim';
-import type { FoeKind, Level, Move, Rock, Spot } from '../src/shared/sim';
+import type { Fence, FoeKind, Level, Move, Rock, Spot } from '../src/shared/sim';
 import { solve } from '../src/shared/solve';
 import { twistOf } from '../src/shared/twist';
 import { checkLevel } from '../src/shared/validate';
@@ -183,8 +183,18 @@ window.addEventListener('message', (e: MessageEvent<unknown>) => {
   setTimeout(() => el.remove(), 2600);
 });
 
-/** The editor's draft island, as the client publishes it. */
-type Draft = { shape: string[]; you: Spot; foes: (Spot & { kind: FoeKind })[]; rocks: Rock[]; ice: boolean; turns: number };
+/** The editor's draft island, as the client publishes it (see src/client/draft.ts). */
+type Draft = {
+  shape: string[];
+  you: Spot;
+  foes: (Spot & { kind: FoeKind })[];
+  rocks: Rock[];
+  bumpers: Spot[];
+  fences: Fence[];
+  ice: boolean;
+  wind: number | null;
+  turns: number;
+};
 
 /** For the recorder driving the editor: a good line through the draft island. */
 const solveDraft = (draft: Draft): { moves: Move[]; outs: number } => {
@@ -195,7 +205,10 @@ const solveDraft = (draft: Draft): { moves: Move[]; outs: number } => {
     turns: draft.turns,
     par: 0,
     ...(draft.rocks.length ? { rocks: draft.rocks } : {}),
+    ...(draft.bumpers.length ? { bumpers: draft.bumpers } : {}),
+    ...(draft.fences.length ? { fences: draft.fences } : {}),
     ...(draft.ice ? { ice: true } : {}),
+    ...(draft.wind !== null ? { wind: draft.wind } : {}),
   };
   // The maker may not fall in their own run, so take the best line that stays on the
   // island; failing that, the best line cut short just before the fall.

@@ -285,8 +285,8 @@ const SCENARIOS = [
       await a.tap(page.getByRole('button', { name: 'Close' }), 900);
       a.caption('I can also build my own island and post it for other people to play.');
       await a.tap(a.button(/Build your own island/), 1600);
-      await a.tap(a.button(/^Shuffle$/), 1100);
-      await a.tap(a.button(/^Shuffle$/), 1300);
+      await a.tap(a.button(/^Shuffle/), 1100);
+      await a.tap(a.button(/^Shuffle/), 1300);
       const draft = await page.evaluate(() => window.__draft);
       await a.tap(page.getByRole('button', { name: 'Foes' }), 600);
       if (draft.foes[0]) {
@@ -424,7 +424,7 @@ const SCENARIOS = [
   {
     name: 'editor',
     title: 'Building and posting an island',
-    note: 'Shape the island, place a boulder, pick each foe’s kind, play it through, and post it.',
+    note: 'Shape the island, place a boulder, crack the grass, add bumpers and fences, set the wind, pick each foe’s kind, play it through, and post it.',
     url: 'game.html?s=played&day=Mon',
     run: async (a) => {
       const page = a.page;
@@ -434,7 +434,7 @@ const SCENARIOS = [
       // An island that can be beaten (shuffle until there is one).
       let plan = await page.evaluate(() => window.__demo.solveDraft(window.__draft));
       for (let i = 0; i < 8 && plan.outs === 0; i++) {
-        await a.tap(a.button(/^Shuffle$/), 700);
+        await a.tap(a.button(/^Shuffle/), 700);
         plan = await page.evaluate(() => window.__demo.solveDraft(window.__draft));
       }
       await a.still('A fresh island');
@@ -451,6 +451,37 @@ const SCENARIOS = [
       await a.tap(page.getByRole('button', { name: 'Cut away' }), 500);
       await boardDrag(a, 30, 18, 140, 26, 700);
       await a.still('Shaped, with a boulder');
+      // Crack a band of grass away from where you start.
+      draft = await draftNow();
+      await a.tap(page.getByRole('button', { name: 'Cracked grass' }), 500);
+      const bandY = draft.you.y < 88 ? draft.you.y + 40 : draft.you.y - 40;
+      await boardDrag(a, 40, bandY, 136, bandY, 600);
+      // Two bumpers: tap free spots until they land.
+      await a.tap(page.getByRole('button', { name: 'Bumpers' }), 500);
+      for (const [dx, dy] of [[-30, 0], [30, 0], [0, 30], [0, -30], [-30, 30], [30, -30], [30, 30], [-30, -30], [45, 10], [-45, -10]]) {
+        await boardTap(a, draft.you.x + dx, draft.you.y + dy, 300);
+        if ((await draftNow()).bumpers.length >= 2) break;
+      }
+      // Fences: tap just outside the island's top edge, then its left edge.
+      await a.tap(page.getByRole('button', { name: 'Fences' }), 500);
+      draft = await draftNow();
+      const edges = (() => {
+        const rows = draft.shape;
+        const top = rows.findIndex((r) => /[#%]/.test(r));
+        const tc = [...rows[top]].map((ch, c) => (ch === '.' ? -1 : c)).filter((c) => c >= 0);
+        const mid = Math.round(rows.length / 2);
+        const left = [...rows[mid]].findIndex((ch) => ch !== '.');
+        return [
+          [(tc[Math.floor(tc.length / 2)] + 0.5) * 8, top * 8 - 2],
+          [left * 8 - 2, (mid + 0.5) * 8],
+        ];
+      })();
+      for (const [x, y] of edges) await boardTap(a, x, y, 600);
+      await a.still('Cracks, bumpers and fences');
+      // Wind: each tap turns it a step clockwise from north.
+      const wind = page.locator('button[title="Wind"]');
+      for (let i = 0; i < 3; i++) await a.tap(wind, 700);
+      await a.still('Wind blowing east');
       // Change a foe's kind with a tap.
       await a.tap(page.getByRole('button', { name: 'Foes' }), 500);
       draft = await draftNow();

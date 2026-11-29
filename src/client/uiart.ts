@@ -67,7 +67,25 @@ const SPRITES: Record<string, string[]> = {
   'grass-down': pressed('g', 'l', 'e'),
 };
 
+/** Turn a picture a quarter turn clockwise, n times. */
+const turn = (rows: string[], n: number): string[] => {
+  let out = rows;
+  for (let k = 0; k < n; k++) out = out[0]!.split('').map((_, c) => out.map((row) => row[c]!).reverse().join(''));
+  return out;
+};
+// Arrows for the wind: east, and south-east; the rest are these turned.
+const ARROW_E = ['....c....', '.....c...', '......c..', '.......c.', 'ccccccccc', '.......c.', '......c..', '.....c...', '....c....'];
+const ARROW_SE = ['c........', '.c.......', '..c......', '...c.....', '....c...c', '.....c..c', '......c.c', '.......cc', '....ccccc'];
+/** The wind arrow for direction d (0 east, 9 south-east, ... clockwise). */
+const windArrow = (d: number): string[] => {
+  const i = Math.round((((d % 72) + 72) % 72) / 9) % 8;
+  return turn(i % 2 === 0 ? ARROW_E : ARROW_SE, Math.floor(i / 2));
+};
+
 const ICONS: Record<string, string[]> = {
+  // The editor's shuffle: a die.
+  shuffle: ['ccccccccc', 'c.......c', 'c.c...c.c', 'c.......c', 'c...c...c', 'c.......c', 'c.c...c.c', 'c.......c', 'ccccccccc'],
+  ...Object.fromEntries([0, 9, 18, 27, 36, 45, 54, 63].map((d) => [`wind${d}`, windArrow(d)])),
   undo: ['..c......', '.cc......', 'ccccccc..', '.cc....c.', '..c....c.', '.......c.', '...cccc..'],
   restart: ['c.....c', 'c....cc', 'c...ccc', 'c..cccc', 'c...ccc', 'c....cc', 'c.....c'],
   ccw: ['...cccc..', '..c....c.', '.c......c', 'ccc.....c', '.c......c', '........c', '..c....c.', '...cccc..'],
@@ -191,7 +209,10 @@ export const terrainPip = (t: TerrainKind): string => {
     dot(8, 7, '#ffd23f');
   } else if (t === 'crumble') {
     tile('#5bbf45', '#7a4f35');
-    for (const [x, y] of [[4, 4], [5, 5], [6, 5], [7, 6], [8, 7], [9, 7], [10, 6], [11, 5], [6, 7], [5, 8]]) dot(x!, y!, '#2f5e2b');
+    // A jagged crack corner to corner, a branch off it, and a chip broken off the edge.
+    for (const [x, y] of [[2, 3], [3, 4], [4, 4], [5, 5], [6, 6], [7, 6], [8, 7], [9, 8], [10, 8], [11, 9], [7, 7], [6, 8], [6, 9], [10, 5], [9, 6]]) dot(x!, y!, '#1f3d1d');
+    dot(12, 3, '#1a1026', 2, 2);
+    dot(13, 5, '#1a1026', 1, 1);
   } else if (t === 'ice') {
     tile('#e6f4ff', '#8fa6c8');
     dot(4, 4, '#ffffff', 3, 1);

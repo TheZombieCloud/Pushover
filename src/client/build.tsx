@@ -1,32 +1,57 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import { BOARD_W, CELL, COLS, FOE_KINDS, MAX_FOES, MAX_ROCKS, ROCK_SIZES, ROWS, STAY, createState, movesAt } from '../shared/sim';
+import { BOARD_W, BUMPER_R, CELL, COLS, FOE_KINDS, MAX_FOES, MAX_ROCKS, ROCK_SIZES, ROWS, STAY, createState, movesAt } from '../shared/sim';
 import type { Rock, Spot } from '../shared/sim';
-import { EDIT_TURNS, canStand, clearOf, rockClearOf, rockFits } from '../shared/validate';
+import { windName } from '../shared/twist';
+import {
+  EDIT_TURNS,
+  MAX_BUMPERS,
+  MAX_FENCES,
+  WIND_STEPS,
+  bumperClearOf,
+  bumperFits,
+  canStand,
+  clearOf,
+  fenceAt,
+  fenceDist,
+  fenceFits,
+  fencesOverlap,
+  rockClearOf,
+  rockFits,
+} from '../shared/validate';
 import { draftLevel, starter } from './draft';
 import type { Draft } from './draft';
 import { KIND_INFO } from './kinds';
 import { ISLAND_H, Scene } from './scene';
 import type { Layout } from './scene';
 import { sfx } from './sound';
-import { SIDE_W, foePip, icon, iconSize, rockPip, useViewport, youPip } from './uiart';
+import { SIDE_W, foePip, icon, iconSize, rockPip, terrainPip, useViewport, youPip } from './uiart';
 
 /*
- * The island editor: shape the island, place the slimes and boulders, and pick each
- * foe's kind. Every tool refuses a change that would leave something off the grass
- * or overlapping, so the draft is always a valid layout and there are no error
- * states. The foes' arrows show what each would do on turn 1 as things stand. To
- * post the island its maker then plays it through on the play screen.
+ * The island editor: shape the island, crack or fence it, place the slimes, boulders
+ * and bumpers, pick each foe's kind, and set ice and wind. Every tool refuses a
+ * change that would leave something off the grass or overlapping, so the draft is
+ * always a valid layout and there are no error states. The foes' arrows show what
+ * each would do on turn 1 as things stand. To post the island its maker then plays
+ * it through on the play screen.
+ *
+ * The tools sit in two rows of four, every one a single tap away: the ground (grass,
+ * cut, cracks, fences) and what stands on it (you, foes, boulders, bumpers). Under
+ * them, one tap each: shuffle, ice on or off, the wind's direction, and the turns.
  */
 
-type Tool = 'land' | 'hole' | 'you' | 'foe' | 'rock';
+type Tool = 'land' | 'hole' | 'crack' | 'fence' | 'you' | 'foe' | 'rock' | 'bumper';
+type Brush = 'land' | 'hole' | 'crack';
 
 const HINTS: Record<Tool, string> = {
-  land: 'Drag to add grass.',
+  land: 'Drag to add grass. It mends cracks too.',
   hole: 'Drag to cut the island away.',
+  crack: 'Drag to crack the grass. It falls away once slid over.',
+  fence: 'Tap the edge of the island to fence it. Tap a fence to take it down.',
   you: 'Drag your slime to where it starts.',
   foe: 'Tap the grass to add a foe. Tap a foe to change its kind.',
   rock: 'Tap to add a boulder. Tap it again to grow it, again to remove it.',
+  bumper: 'Tap to add a bumper. Tap it again to remove it.',
 };
 
 /** Fewest grass cells the island may be cut down to. */
@@ -35,10 +60,13 @@ const MIN_CELLS = 30;
 type Drag =
   | { kind: 'paint' }
   | { kind: 'you' }
-  | { kind: 'foe' | 'rock'; index: number; fresh: boolean; moved: boolean; from: Spot };
+  | { kind: 'foe' | 'rock' | 'bumper'; index: number; fresh: boolean; moved: boolean; from: Spot };
+
+type ToolButton = { id: Tool; label: string; img: string; size: [number, number] };
 
 const near = (a: Spot, b: Spot, d: number) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 < d * d;
 const snap = (p: Spot): Spot => ({ x: Math.round(p.x), y: Math.round(p.y) });
+const isBrush = (t: Tool): t is Brush => t === 'land' || t === 'hole' || t === 'crack';
 
 export type BuildProps = {
   draft: Draft;
@@ -48,17 +76,22 @@ export type BuildProps = {
   onClose: () => void;
 };
 
+/** Art pixels the stacked layout keeps under the island for the controls (at their tallest, on the narrowest screen). */
+const CONTROLS_H = 155;
+
 export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
-  const vp = useViewport(290, true);
+  // Tall enough for the HUD, the island's lowest grass (row 20 of 22) and the tool
+  // buttons; the hint line above them may sit over the very lowest row.
+  const vp = useViewport(22 + 21 * CELL + CONTROLS_H - 13, true);
   const layout: Layout = useMemo(
     () =>
       vp.wide
         ? { w: vp.w, h: vp.h, boardX: Math.floor((vp.w - SIDE_W - BOARD_W) / 2), boardY: Math.max(22, Math.round(22 + (vp.h - 22 - ISLAND_H) * 0.4)), horizon: vp.h - 30 }
-        : { w: vp.w, h: vp.h, boardY: Math.max(22, Math.round(22 + (vp.h - 22 - 112 - ISLAND_H) * 0.4)), horizon: vp.h - 62 },
+        : { w: vp.w, h: vp.h, boardY: Math.max(22, Math.round(22 + (vp.h - 22 - CONTROLS_H - ISLAND_H) * 0.4)), horizon: vp.h - 62 },
     [vp]
   );
   const [tool, setTool] = useState<Tool>('land');
-  /** What the last tap on a foe made it, said where the hint is. */
+  /** What the last tap did (a foe's new kind, the wind), said where the hint is. */
   const [note, setNote] = useState<string | null>(null);
   const level = useMemo(() => draftLevel(draft), [draft]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -102,8 +135,8 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
     onChange(next);
   };
 
-  /** Paint or cut a small plus-shaped patch of cells under the pointer. */
-  const paint = (p: Spot, on: boolean) => {
+  /** Paint, cut or crack a small plus-shaped patch of cells under the pointer. */
+  const paint = (p: Spot, brush: Brush) => {
     const col = Math.floor(p.x / CELL);
     const row = Math.floor(p.y / CELL);
     if (row * COLS + col === lastCell.current) return;
@@ -116,33 +149,69 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
       const c = col + dc;
       // Keep a ring of sky around the board.
       if (r < 1 || c < 1 || r > ROWS - 2 || c > COLS - 2) continue;
-      const want = on ? '#' : '.';
-      if (rows[r]![c] !== want) {
+      const was = rows[r]![c] ?? '.';
+      // Cracks only go on grass; grass mends them.
+      const want = brush === 'land' ? '#' : brush === 'hole' ? '.' : was === '#' ? '%' : was;
+      if (was !== want) {
         rows[r]![c] = want;
         changed = true;
       }
     }
     if (!changed) return;
     const shape = rows.map((r) => r.join(''));
-    if (!on) {
+    if (brush === 'hole') {
       // Don't cut the ground from under anything, or cut the island away to nothing.
-      const cells = shape.reduce((n, r) => n + [...r].filter((ch) => ch === '#').length, 0);
-      const safe = cells >= MIN_CELLS && [d.you, ...d.foes].every((s) => canStand(shape, s)) && d.rocks.every((k) => rockFits(shape, k));
+      const cells = shape.reduce((n, r) => n + [...r].filter((ch) => ch !== '.').length, 0);
+      const safe =
+        cells >= MIN_CELLS &&
+        [d.you, ...d.foes].every((s) => canStand(shape, s)) &&
+        d.rocks.every((k) => rockFits(shape, k)) &&
+        d.bumpers.every((b) => bumperFits(shape, b));
       if (!safe) return;
-    }
-    if (on) sfx.place();
-    else sfx.cut();
-    commit({ ...d, shape });
+      sfx.cut();
+    } else sfx.place();
+    // A fence whose stretch is no longer the edge of the island goes.
+    commit({ ...d, shape, fences: d.fences.filter((f) => fenceFits(shape, f)) });
   };
 
   const slimeFits = (spot: Spot, except: number): boolean => {
     const d = latest.current;
     const others = [d.you, ...d.foes].filter((_, i) => i !== except);
-    return canStand(d.shape, spot) && clearOf(spot, others, d.rocks);
+    return canStand(d.shape, spot) && clearOf(spot, others, d.rocks, d.bumpers);
   };
   const rockOk = (rock: Rock, except: number): boolean => {
     const d = latest.current;
-    return rockFits(d.shape, rock) && rockClearOf(rock, [d.you, ...d.foes], d.rocks.filter((_, i) => i !== except));
+    return rockFits(d.shape, rock) && rockClearOf(rock, [d.you, ...d.foes], d.rocks.filter((_, i) => i !== except), d.bumpers);
+  };
+  const bumperOk = (b: Spot, except: number): boolean => {
+    const d = latest.current;
+    return bumperFits(d.shape, b) && bumperClearOf(b, [d.you, ...d.foes], d.rocks, d.bumpers.filter((_, i) => i !== except));
+  };
+
+  /** A tap with the fence tool: take a fence down, or put one up along the nearest edge. */
+  const tapFence = (p: Spot) => {
+    const d = latest.current;
+    const hit = d.fences.findIndex((f) => fenceDist(p, f) < 5);
+    if (hit >= 0) {
+      sfx.cut();
+      commit({ ...d, fences: d.fences.filter((_, i) => i !== hit) });
+      setNote(null);
+      return;
+    }
+    const fence = fenceAt(d.shape, p);
+    if (!fence) {
+      setNote('Tap right by the edge of the island.');
+      return;
+    }
+    // A new fence replaces any it runs into.
+    const kept = d.fences.filter((f) => !fencesOverlap(f, fence));
+    if (kept.length >= MAX_FENCES) {
+      setNote(`That’s ${MAX_FENCES} fences. Tap one to take it down.`);
+      return;
+    }
+    sfx.place();
+    commit({ ...d, fences: [...kept, fence] });
+    setNote(null);
   };
 
   const board = (e: PointerEvent<HTMLCanvasElement>): Spot | null => sceneRef.current?.toBoard(e.clientX, e.clientY) ?? null;
@@ -154,9 +223,11 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
     const d = latest.current;
     const spot = snap(p);
     lastCell.current = -1;
-    if (tool === 'land' || tool === 'hole') {
+    if (isBrush(tool)) {
       drag.current = { kind: 'paint' };
-      paint(p, tool === 'land');
+      paint(p, tool);
+    } else if (tool === 'fence') {
+      tapFence(p);
     } else if (tool === 'you') {
       drag.current = { kind: 'you' };
       if (slimeFits(spot, 0)) commit({ ...d, you: spot });
@@ -168,6 +239,14 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
         commit({ ...d, foes: [...d.foes, { ...spot, kind: 'chaser' }] });
         setNote(`${KIND_INFO.chaser.name}. ${KIND_INFO.chaser.line} Tap it to change.`);
         drag.current = { kind: 'foe', index: d.foes.length, fresh: true, moved: false, from: p };
+      }
+    } else if (tool === 'bumper') {
+      const hit = d.bumpers.findIndex((b) => near(b, p, BUMPER_R + 3));
+      if (hit >= 0) drag.current = { kind: 'bumper', index: hit, fresh: false, moved: false, from: p };
+      else if (d.bumpers.length < MAX_BUMPERS && bumperOk(spot, -1)) {
+        sfx.place();
+        commit({ ...d, bumpers: [...d.bumpers, spot] });
+        drag.current = { kind: 'bumper', index: d.bumpers.length, fresh: true, moved: false, from: p };
       }
     } else {
       const hit = d.rocks.findIndex((k) => near(k, p, k.r + 3));
@@ -189,14 +268,17 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
     if (!g || !p) return;
     const d = latest.current;
     const spot = snap(p);
-    if (g.kind === 'paint') paint(p, tool === 'land');
-    else if (g.kind === 'you') {
+    if (g.kind === 'paint') {
+      if (isBrush(tool)) paint(p, tool);
+    } else if (g.kind === 'you') {
       if (slimeFits(spot, 0)) commit({ ...d, you: spot });
     } else {
       if (!near(g.from, p, 3)) g.moved = true;
       if (!g.moved) return;
       if (g.kind === 'foe') {
         if (slimeFits(spot, g.index + 1)) commit({ ...d, foes: d.foes.map((f, i) => (i === g.index ? { ...spot, kind: f.kind } : f)) });
+      } else if (g.kind === 'bumper') {
+        if (bumperOk(spot, g.index)) commit({ ...d, bumpers: d.bumpers.map((b, i) => (i === g.index ? spot : b)) });
       } else {
         const old = d.rocks[g.index];
         if (old && rockOk({ ...spot, r: old.r }, g.index)) commit({ ...d, rocks: d.rocks.map((k, i) => (i === g.index ? { ...spot, r: old.r } : k)) });
@@ -225,6 +307,11 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
       }
       return;
     }
+    if (g.kind === 'bumper') {
+      sfx.cut();
+      commit({ ...d, bumpers: d.bumpers.filter((_, i) => i !== g.index) });
+      return;
+    }
     // A boulder grows once, then goes.
     const old = d.rocks[g.index];
     if (!old) return;
@@ -238,17 +325,64 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
     }
   };
 
-  const shuffle = () => commit(starter(Math.floor(Math.random() * 1e9), Math.max(2, draft.foes.length), draft));
+  const shuffle = () => {
+    commit(starter(Math.floor(Math.random() * 1e9), Math.max(2, draft.foes.length), draft));
+    setNote(null);
+  };
   const setTurns = (n: number) => commit({ ...draft, turns: Math.max(EDIT_TURNS[0], Math.min(EDIT_TURNS[1], n)) });
+  const toggleIce = () => {
+    commit({ ...draft, ice: !draft.ice });
+    setNote(draft.ice ? 'No ice.' : 'Ice: everything slides further.');
+  };
+  /** Each tap turns the wind a step clockwise, starting from north; after north-west, none. */
+  const turnWind = () => {
+    const at = draft.wind === null ? -1 : WIND_STEPS.findIndex((w) => w === draft.wind);
+    const next = WIND_STEPS[at + 1] ?? null;
+    commit({ ...draft, wind: next });
+    setNote(next === null ? 'No wind.' : `Wind blows ${windName(next)}. Every slide drifts with it.`);
+  };
 
-  const tools: { id: Tool; label: string; img: string; size: [number, number] }[] = [
+  // Two rows: the ground itself, then what stands on it.
+  const ground: ToolButton[] = [
     { id: 'land', label: 'Add grass', img: icon('land'), size: [18, 14] },
     { id: 'hole', label: 'Cut away', img: icon('hole'), size: [18, 14] },
+    { id: 'crack', label: 'Cracked grass', img: terrainPip('crumble'), size: [16, 14] },
+    { id: 'fence', label: 'Fences', img: terrainPip('fences'), size: [16, 14] },
+  ];
+  const pieces: ToolButton[] = [
     { id: 'you', label: 'Move your slime', img: youPip(), size: [16, 16] },
     { id: 'foe', label: 'Foes', img: foePip(0, false), size: [16, 14] },
     { id: 'rock', label: 'Boulders', img: rockPip(), size: [13, 11] },
+    { id: 'bumper', label: 'Bumpers', img: terrainPip('bumpers'), size: [16, 14] },
   ];
+  const counts: Partial<Record<Tool, string>> = {
+    foe: `(${draft.foes.length} of ${MAX_FOES})`,
+    bumper: `(${draft.bumpers.length} of ${MAX_BUMPERS})`,
+    fence: `(${draft.fences.length} of ${MAX_FENCES})`,
+  };
+  const count = counts[tool];
+  const hint = note ?? (count ? `${HINTS[tool]} ${count}` : HINTS[tool]);
+  const toolRow = (row: ToolButton[], name: string) => (
+    <div className="tools" role="group" aria-label={name}>
+      {row.map((t) => (
+        <button
+          key={t.id}
+          className={`nine btn tool ${tool === t.id ? 'on' : ''}`}
+          onClick={() => {
+            setTool(t.id);
+            setNote(null);
+          }}
+          aria-label={t.label}
+          aria-pressed={tool === t.id}
+          title={t.label}
+        >
+          <img className="px" src={t.img} alt="" style={{ width: `calc(${t.size[0]} * var(--px))`, height: `calc(${t.size[1]} * var(--px))` }} />
+        </button>
+      ))}
+    </div>
+  );
   const [cw, ch] = iconSize('close');
+  const [sw, sh] = iconSize('shuffle');
 
   return (
     <div className={`play ${vp.wide ? 'wide' : ''}`}>
@@ -276,23 +410,27 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
         </div>
         <div className="spacer" />
         <div className="controls">
-          <p className="hint outlined">{tool === 'foe' ? (note ?? `${HINTS.foe} (${draft.foes.length} of ${MAX_FOES})`) : HINTS[tool]}</p>
-          <div className="tools" role="group" aria-label="Tools">
-            {tools.map((t) => (
-              <button key={t.id} className={`nine btn tool ${tool === t.id ? 'on' : ''}`} onClick={() => {
-                  setTool(t.id);
-                  setNote(null);
-                }} aria-label={t.label} aria-pressed={tool === t.id} title={t.label}>
-                <img className="px" src={t.img} alt="" style={{ width: `calc(${t.size[0]} * var(--px))`, height: `calc(${t.size[1]} * var(--px))` }} />
-              </button>
-            ))}
-          </div>
+          <p className="hint outlined">{hint}</p>
+          {toolRow(ground, 'The ground')}
+          {toolRow(pieces, 'What stands on it')}
           <div className="options">
-            <button className="nine btn" onClick={shuffle}>
-              Shuffle
+            <button className="nine btn opt" onClick={shuffle} aria-label="Shuffle: a new random island" title="Shuffle">
+              <img className="px" src={icon('shuffle')} alt="" style={{ width: `calc(${sw} * var(--px))`, height: `calc(${sh} * var(--px))` }} />
             </button>
-            <button className="nine btn" onClick={() => commit({ ...draft, ice: !draft.ice })} aria-pressed={draft.ice}>
-              {draft.ice ? 'Ice' : 'Grass'}
+            <button className={`nine btn opt ${draft.ice ? 'on' : ''}`} onClick={toggleIce} aria-pressed={draft.ice} aria-label="Ice" title="Ice">
+              <img className="px" src={terrainPip('ice')} alt="" style={{ width: 'calc(16 * var(--px))', height: 'calc(14 * var(--px))' }} />
+            </button>
+            <button
+              className={`nine btn opt ${draft.wind !== null ? 'on' : ''}`}
+              onClick={turnWind}
+              aria-label={draft.wind === null ? 'Wind: none' : `Wind: blows ${windName(draft.wind)}`}
+              title="Wind"
+            >
+              {draft.wind === null ? (
+                <img className="px off" src={terrainPip('wind')} alt="" style={{ width: 'calc(16 * var(--px))', height: 'calc(14 * var(--px))' }} />
+              ) : (
+                <img className="px" src={icon(`wind${draft.wind}`)} alt="" style={{ width: `calc(${sw} * var(--px))`, height: `calc(${sh} * var(--px))` }} />
+              )}
             </button>
             <div className="stepper outlined" aria-label={`${draft.turns} turns`}>
               <button className="nine btn square" onClick={() => setTurns(draft.turns - 1)} disabled={draft.turns <= EDIT_TURNS[0]} aria-label="Fewer turns">

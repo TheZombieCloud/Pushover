@@ -1,6 +1,6 @@
 import { randomShape, rng } from '../shared/gen';
 import { CELL, COLS, FOE_KINDS, ROWS } from '../shared/sim';
-import type { FoeKind, Level, Rock, Spot } from '../shared/sim';
+import type { Fence, FoeKind, Level, Rock, Spot } from '../shared/sim';
 import { canStand, clearOf } from '../shared/validate';
 
 export type DraftFoe = Spot & { kind: FoeKind };
@@ -11,14 +11,18 @@ export type Draft = {
   you: Spot;
   foes: DraftFoe[];
   rocks: Rock[];
+  bumpers: Spot[];
+  fences: Fence[];
   ice: boolean;
+  /** The wind's direction (one of WIND_STEPS), or null for none. */
+  wind: number | null;
   turns: number;
 };
 
 const far = (a: Spot, b: Spot) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
 
 /** A fresh island to start from: a random outline with you and a few foes on it. */
-export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'turns'>): Draft => {
+export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'wind' | 'turns'>): Draft => {
   const shape = randomShape(seed);
   const r = rng(seed + 7919);
   const cells: Spot[] = [];
@@ -35,7 +39,7 @@ export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'turn
   const you = placed[0] ?? { x: (COLS * CELL) / 2, y: (ROWS * CELL) / 2 };
   // One of each kind in turn, so a new maker meets them all.
   const cast = placed.slice(1).map((s, i) => ({ ...s, kind: FOE_KINDS[i % FOE_KINDS.length]! }));
-  return { shape, you, foes: cast, rocks: [], ice: keep?.ice ?? false, turns: keep?.turns ?? 3 };
+  return { shape, you, foes: cast, rocks: [], bumpers: [], fences: [], ice: keep?.ice ?? false, wind: keep?.wind ?? null, turns: keep?.turns ?? 3 };
 };
 
 /** The draft as a playable level. */
@@ -46,5 +50,8 @@ export const draftLevel = (d: Draft, par = 0): Level => ({
   turns: d.turns,
   par,
   ...(d.rocks.length ? { rocks: d.rocks } : {}),
+  ...(d.bumpers.length ? { bumpers: d.bumpers } : {}),
+  ...(d.fences.length ? { fences: d.fences } : {}),
   ...(d.ice ? { ice: true } : {}),
+  ...(d.wind !== null ? { wind: d.wind } : {}),
 });

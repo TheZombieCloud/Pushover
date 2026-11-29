@@ -104,7 +104,7 @@ const Leaderboard = ({ onClose }: { onClose: () => void }) => {
   return (
     <div className="nine panel sheet">
       <div className="sheet-head">
-        <h2 className="headline">Leaderboard</h2>
+        <h2 className="headline">Leaders</h2>
         <button className="nine btn square" onClick={onClose} aria-label="Close">
           <img className="px" src={icon('close')} alt="" style={{ width: `calc(${cw} * var(--px))`, height: `calc(${ch} * var(--px))` }} />
         </button>
@@ -363,6 +363,15 @@ const PostSheet = ({
       <h2 className="headline">{made.result.fell ? 'You fell off' : scoreLine(made.result.score, foes)}</h2>
       <Pips total={foes} out={made.result.score} />
       <p className="center-text">{made.problem ?? `Players will try to push all ${foes} off.`}</p>
+      {!made.problem &&
+        (made.level.star ? (
+          <p className="star-goal">
+            <span className="star-icon" aria-hidden="true" />
+            Bonus: {STAR_GOALS[made.level.star]}
+          </p>
+        ) : (
+          <p className="soft center-text">No bonus star yet. Clear it with a turn to spare, or push two off with one push, and it gets one.</p>
+        ))}
       {!made.problem && (
         <button className="nine btn gold big" onClick={onPost} disabled={posting}>
           {posting ? 'Posting…' : 'Post island'}

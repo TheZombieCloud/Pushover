@@ -159,6 +159,7 @@ img.px {
   opacity: 0.85;
 }
 .btn.square {
+  flex: none;
   width: calc(18 * var(--u));
   padding: 0 0 var(--u);
 }
@@ -216,7 +217,7 @@ img.px {
 }
 .tool {
   flex: 1;
-  min-height: calc(24 * var(--u));
+  min-height: calc(21 * var(--u));
   padding: 0 0 var(--u);
 }
 .tool img {
@@ -225,11 +226,30 @@ img.px {
 .tool.on {
   border-image-source: var(--img-gold);
 }
+/* On the narrowest phones the turns stepper drops to its own line. */
 .options {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: calc(3 * var(--u));
+}
+.options > .btn {
+  flex: 1;
+}
+/* Shuffle, ice and wind: an icon each, gold while that setting is on. */
+.opt {
+  padding: 0 0 var(--u);
+  min-width: calc(20 * var(--u));
+}
+.opt.on {
+  border-image-source: var(--img-gold);
+}
+.opt.on:active:not(:disabled) {
+  border-image-source: var(--img-gold-down);
+}
+.opt img.off {
+  opacity: 0.45;
 }
 .stepper {
   display: flex;
