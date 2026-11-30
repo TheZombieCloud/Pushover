@@ -265,6 +265,10 @@ const decode = (score: number) => ({ score: SCORE_CAP - Math.floor(score / RANK_
 
 export const playerCount = (pid: string) => redis.zCard(`lb:${pid}`);
 
+/** Players whose best is every foe pushed off, read from the leaderboard (so it counts every player there ever was). */
+export const clearCount = async (pid: string, foes: number): Promise<number> =>
+  (await redis.zRange(`lb:${pid}`, 0, (SCORE_CAP - foes + 1) * RANK_STEP - 1, { by: 'score' })).length;
+
 export const leaderboard = async (pid: string, start: number, stop: number): Promise<LeaderboardRow[]> => {
   const rows = await redis.zRange(`lb:${pid}`, start, stop, { by: 'rank' });
   return Promise.all(

@@ -2,7 +2,10 @@ import { context, reddit, redis } from '@devvit/web/server';
 import type { Puzzle } from '../../shared/api';
 import { WEEKDAY_NAMES, WEEKDAYS } from '../../shared/pool';
 import { twistOf } from '../../shared/twist';
+import { noteDailyPost } from './dailies';
+import { dayBefore } from './days';
 import { getPuzzle, linkPost, randomTestPuzzle, savePuzzle, todayId } from './game';
+import { yesterdaysDare } from './stats';
 
 const dayName = (short: string) => WEEKDAY_NAMES[WEEKDAYS.findIndex((d) => d === short)] ?? short;
 
@@ -99,7 +102,8 @@ const BACKFILL_BATCH = 25;
 /**
  * For posts made before the scores comment and the "Daily" flair existed: go through
  * the community's newest posts, give every Pushover post that has no scores comment
- * its stickied one, and every daily post its flair. Does a batch at a time so a
+ * its stickied one, and every daily post its flair and its link from the other
+ * dailies. Does a batch at a time so a
  * request can't run long; `more` says to run it again.
  */
 export const backfillScoreThreads = async (
@@ -110,7 +114,9 @@ export const backfillScoreThreads = async (
   let had = 0;
   let flaired = 0;
   for (const post of posts) {
-    if (!(await redis.get(`post:${post.id}`))) continue; // not a Pushover post
+    const pid = await redis.get(`post:${post.id}`);
+    if (!pid) continue; // not a Pushover post
+    await noteDailyPost(post.id, pid); // so other dailies can link to it
     if (post.title.startsWith(DAILY_TITLE) && !(await redis.get(`flaired:${post.id}`))) {
       if (flaired >= BACKFILL_BATCH) return { added, had, flaired, more: true };
       if (await flairDailyPost(post.id)) flaired++;
@@ -149,7 +155,12 @@ const createPuzzlePost = async (puzzle: Puzzle, title: string, asPlayer = false)
 export const createDailyPost = async () => {
   const puzzle = await getPuzzle(todayId());
   const twist = twistOf(puzzle.level);
-  const post = await createPuzzlePost(puzzle, `${DAILY_TITLE}${puzzle.number} · ${dayName(puzzle.weekday)}${twist ? ` · ${twist.name}` : ''}: ${goal(puzzle)}`);
+  // The title starts with DAILY_TITLE (that's how daily posts are found for their flair).
+  const dare = await yesterdaysDare(dayBefore(puzzle.id)).catch(() => null);
+  const post = await createPuzzlePost(
+    puzzle,
+    `${DAILY_TITLE}${puzzle.number} · ${dayName(puzzle.weekday)}${twist ? ` · ${twist.name}` : ''}: ${goal(puzzle)}${dare ? ` · ${dare}` : ''}`
+  );
   await redis.set(`posted:${puzzle.id}`, post.id);
   await flairDailyPost(post.id);
   return post;

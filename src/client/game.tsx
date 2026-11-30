@@ -5,6 +5,8 @@ import { navigateTo, showToast } from '@devvit/web/client';
 import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
+  DailiesResponse,
+  DailyLink,
   FollowResponse,
   InitResponse,
   IslandLink,
@@ -120,6 +122,43 @@ const Leaderboard = ({ onClose }: { onClose: () => void }) => {
         </ol>
       )}
       <p className="soft">Most slimes pushed off, then fewest tries to get there.</p>
+    </div>
+  );
+};
+
+/** Other dailies, each a tap away: today's (from an older post), then earlier ones you haven't cleared. */
+const Dailies = () => {
+  const [data, setData] = useState<DailiesResponse | null>(null);
+  useEffect(() => {
+    call<DailiesResponse>('dailies').then(setData, () => setData(null));
+  }, []);
+  if (!data || (!data.today && data.earlier.length === 0)) return null;
+  const { today, earlier } = data;
+  const go = (d: DailyLink, which: string) => {
+    interact('daily', `${which} ${d.number}`);
+    navigateTo(d.url);
+  };
+  const status = (d: DailyLink) => (d.best === null ? 'not played' : d.best === d.foes ? 'cleared' : `best ${d.best} of ${d.foes}`);
+  return (
+    <div className="islands">
+      {today && (
+        <button className="nine btn gold stack" onClick={() => go(today, 'today')}>
+          Today’s island
+          <span className="sub">
+            No. {today.number} · {dayName(today.weekday)}
+            {today.best !== null && ` · ${status(today)}`}
+          </span>
+        </button>
+      )}
+      {earlier.length > 0 && <p className="dist-title">Earlier islands</p>}
+      {earlier.map((d) => (
+        <button key={d.url} className="island-link" onClick={() => go(d, 'earlier')}>
+          <span>
+            No. {d.number} · {dayName(d.weekday)}
+          </span>
+          <span>{status(d)}</span>
+        </button>
+      ))}
     </div>
   );
 };
@@ -287,6 +326,7 @@ const Results = ({
       </button>
 
       <FirstTries counts={standing.firstTries} mine={mine.firstTry} foes={foes} />
+      <Dailies />
       <Islands onBuild={onBuild} />
 
       {!following && init.subreddit && (

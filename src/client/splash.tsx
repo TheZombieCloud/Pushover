@@ -131,8 +131,15 @@ export const Splash = () => {
 
   if (error) return <div className="screen-msg">{error}</div>;
   if (!data) return <div className="screen-msg">…</div>;
-  const { puzzle, standing, streak, stars, players } = data;
+  const { puzzle, standing, streak, stars, players, clears } = data;
   const foes = puzzle.level.foes.length;
+  // The dare above the button: how few have cleared it, once enough have tried.
+  const dare =
+    clears === 0
+      ? `${players} tried. Nobody has cleared it yet.`
+      : clears / players <= 0.3
+        ? `${players} tried · only ${clears} cleared`
+        : `${players} tried · ${clears} cleared. Can you?`;
 
   return (
     <div className="play">
@@ -155,7 +162,7 @@ export const Splash = () => {
           </span>
         </div>
         <div className="spacer" />
-        {!standing && players >= 5 && <p className="outlined center-text">{players} played. Can you clear it?</p>}
+        {!standing && players >= 5 && <p className="outlined center-text">{dare}</p>}
         <button className={`nine btn gold big ${standing ? '' : 'beckon'}`} onClick={(e) => requestExpandedMode(e.nativeEvent, 'game')}>
           {standing ? (standing.mine.best === foes ? 'See results' : 'Try again') : 'Play'}
           <span className="sub">

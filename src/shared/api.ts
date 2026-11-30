@@ -50,6 +50,8 @@ export type InitResponse = {
   /** How many islands' bonus stars you have earned in all. */
   stars: number;
   players: number;
+  /** Players who have pushed every foe off this island (counted since the island stats began). */
+  clears: number;
   best: LeaderboardRow | null;
   standing: Standing | null;
   subreddit: string;
@@ -76,3 +78,8 @@ export type MakeResponse = { ok: true; url: string };
 /** A link to a player-made island's post. */
 export type IslandLink = { url: string; by: string; foes: number; turns: number; twist: string | null };
 export type IslandsResponse = { islands: IslandLink[] };
+
+/** A daily island's post, with how you did on it (best is null if you haven't played it). */
+export type DailyLink = { url: string; number: number; weekday: string; foes: number; best: number | null };
+/** Today's daily (only when you're on an older post), and earlier dailies you haven't cleared. */
+export type DailiesResponse = { today: DailyLink | null; earlier: DailyLink[] };

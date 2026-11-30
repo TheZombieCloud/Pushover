@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { context, reddit } from '@devvit/web/server';
 import type {
+  DailiesResponse,
   ErrorResponse,
   FollowResponse,
   InitResponse,
@@ -16,6 +17,7 @@ import { runLevel } from '../../shared/sim';
 import { checkLevel } from '../../shared/validate';
 import {
   MADE_PER_DAY,
+  clearCount,
   createIsland,
   getBestMoves,
   getMine,
@@ -38,6 +40,7 @@ import {
 import { journeyRoutes, trackEnd, trackTurn } from '../core/journey';
 import { createIslandPost, scoreThread } from '../core/post';
 import { count, countRun } from '../core/stats';
+import { noteDailyPost, recentDailies } from '../core/dailies';
 import { follow, isFollowing, updatePlayerFlair } from '../core/social';
 
 export const api = new Hono();
@@ -55,8 +58,9 @@ const current = async () => {
 api.get('/init', async (c) => {
   const { username, puzzle } = await current();
   await count(puzzle.id, c.req.query('from') === 'card' ? 'views' : 'opens');
-  const [players, leaders] = await Promise.all([playerCount(puzzle.id), leaderboard(puzzle.id, 0, 0)]);
-  const base = { username, puzzle, players, best: leaders[0] ?? null, subreddit: context.subredditName ?? '' };
+  const [players, clears, leaders] = await Promise.all([playerCount(puzzle.id), clearCount(puzzle.id, puzzle.level.foes.length), leaderboard(puzzle.id, 0, 0)]);
+  await noteDailyPost(context.postId, puzzle.id).catch((error: unknown) => console.warn('noting the daily post failed', error));
+  const base = { username, puzzle, players, clears, best: leaders[0] ?? null, subreddit: context.subredditName ?? '' };
   if (!username) return c.json<InitResponse>({ ...base, streak: 0, stars: 0, standing: null, following: false, newcomer: true });
   const [mine, streak, stars, following] = await Promise.all([getMine(puzzle.id, username), getStreak(username), getStars(username), isFollowing(username)]);
   return c.json<InitResponse>({
@@ -141,6 +145,16 @@ api.post('/levels', async (c) => {
     console.error('posting an island failed', error);
     return fail(c, 'Couldn’t post the island. Try again');
   }
+});
+
+// Other dailies, for the results sheet: today's (from an older post) and earlier ones not cleared yet.
+api.get('/dailies', async (c) => {
+  const username = await reddit.getCurrentUsername();
+  const sub = context.subredditName;
+  if (!sub) return c.json<DailiesResponse>({ today: null, earlier: [] });
+  return c.json<DailiesResponse>(
+    await recentDailies(context.postId, username ?? null, (postId) => `https://reddit.com/r/${sub}/comments/${postId}`)
+  );
 });
 
 // The newest player-made islands, for the results sheet.

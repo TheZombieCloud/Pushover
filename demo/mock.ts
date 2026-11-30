@@ -6,8 +6,10 @@
  *   ?s=fresh     first visit (title card)            ?day=Mon..Sun picks the tier
  *   ?s=played    already played (results sheet)      ?auto=[moves] autoplays a run
  *   ?week=N      a later island from the same weekday tier
+ *   ?old=1       this is an older daily (results link to today's)
+ *   ?clears=N    players who cleared it (default 4; the feed card's dare)
  */
-import type { InitResponse, IslandLink, LeaderboardRow, Mine, Puzzle, Standing } from '../src/shared/api';
+import type { DailiesResponse, InitResponse, IslandLink, LeaderboardRow, Mine, Puzzle, Standing } from '../src/shared/api';
 import { WEEKDAYS, dailyPoolLevel, playable } from '../src/shared/pool';
 import type { PoolLevel } from '../src/shared/pool';
 import { AIM_MOVES, STAY, createState, isGround, isValidMove, playTurn, runLevel } from '../src/shared/sim';
@@ -75,12 +77,22 @@ const standing = (): Standing | null => {
   };
 };
 
+// Other dailies, for the results sheet's links.
+const dailies = (): DailiesResponse => ({
+  today: q.get('old') === '1' ? { url: 'https://www.reddit.com/r/PushoverGame/comments/today', number: 14, weekday: 'Fri', foes: 4, best: null } : null,
+  earlier: [
+    { url: 'https://www.reddit.com/r/PushoverGame/comments/d11', number: 11, weekday: 'Tue', foes: 4, best: null },
+    { url: 'https://www.reddit.com/r/PushoverGame/comments/d10', number: 10, weekday: 'Mon', foes: 3, best: 2 },
+  ],
+});
+
 const init = (): InitResponse => ({
   username: 'you',
   puzzle,
   streak,
   stars,
-  players: PLAYERS,
+  players: q.get('players') ? Number(q.get('players')) : PLAYERS,
+  clears: Number(q.get('clears') ?? 4),
   best: top()[0]!,
   standing: standing(),
   subreddit: 'PushoverGame',
@@ -141,6 +153,8 @@ const handle = (path: string, body: Record<string, unknown>): Reply => {
     }
     case 'islands':
       return ok({ islands: islands.slice(0, 3) });
+    case 'dailies':
+      return ok(dailies());
     case 'leaderboard': {
       const s = standing();
       return ok({ rows: top(), you: s && s.rank ? { rank: s.rank, username: 'you', score: s.mine.best, bestAt: s.mine.bestAt, avatar: null } : null });
