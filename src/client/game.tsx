@@ -171,7 +171,7 @@ const Islands = ({ onBuild }: { onBuild: () => void }) => {
   }, []);
   return (
     <div className="islands">
-      <p className="dist-title">Islands by players</p>
+      {islands.length > 0 && <p className="dist-title">Islands by players</p>}
       {islands.map((i) => (
         <button key={i.url} className="island-link" onClick={() => navigateTo(i.url)}>
           <span>by u/{i.by}</span>
