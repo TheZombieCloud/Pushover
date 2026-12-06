@@ -688,6 +688,8 @@ export class Scene {
           this.popups.push({ x: e.x, y: e.y - 16, text: `+${points}`, t: 0, color: look.color, hit });
           this.shake = Math.max(this.shake, look.shake);
           if (hit === 'slam') {
+            // Said in words too, so the rule teaches itself: the hardest hits score most.
+            this.popups.push({ x: e.x, y: e.y - 33, text: 'SLAM!', t: 0, color: '#ffffff' });
             this.bursts.push({ x: e.x, y: e.y, t: 0, big: true });
             for (let k = 0; k < 10; k++) {
               const a = (k / 10) * Math.PI * 2;
@@ -698,7 +700,7 @@ export class Scene {
         }
         // A player's slime: their name goes up with it, above its points.
         const name = e.who > 0 ? this.names[e.who - 1] : null;
-        const nameUp = e.who > 0 && hitOf(fallPoints(this.peaks, e)) === 'slam' ? 31 : 24;
+        const nameUp = e.who > 0 && hitOf(fallPoints(this.peaks, e)) === 'slam' ? 40 : 24;
         if (name) this.popups.push({ x: e.x, y: e.y - nameUp, text: `${tagOf(name)} OFF!`, t: 0, color: '#fff3e3' });
       }
     }

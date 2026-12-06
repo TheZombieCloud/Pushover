@@ -73,29 +73,11 @@ const parseAuto = (raw: string | null): Move[] | null => {
   }
 };
 
-const TIP_KEY = 'pushover:points-tip';
-/** Has this browser seen the one-time line under a player's first points? */
-const tipSeen = (): boolean => {
-  try {
-    return !!window.localStorage.getItem(TIP_KEY);
-  } catch {
-    return true;
-  }
-};
-
 /**
  * What a run's knock-offs were worth: each slime with its points, the hardest hit marked,
  * the total, and the player one place above with theirs.
  */
 const Points = ({ knocks, rival }: { knocks: Knock[]; rival: LeaderboardRow | null }) => {
-  const [tip] = useState(() => !tipSeen());
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(TIP_KEY, '1');
-    } catch {
-      // Private mode: the tip shows again next time, which is fine.
-    }
-  }, []);
   const total = totalOf(knocks);
   const hardest = knocks.reduce((best, k, i) => (k.points > (knocks[best]?.points ?? -1) ? i : best), 0);
   return (
@@ -112,7 +94,7 @@ const Points = ({ knocks, rival }: { knocks: Knock[]; rival: LeaderboardRow | nu
       <p className="points-total">
         <b>{total.toLocaleString()}</b> points
       </p>
-      {tip && <p className="center-text points-tip">Harder hits score more.</p>}
+      <p className="center-text points-tip">Harder hits score more.</p>
       {rival?.points !== undefined && (
         <p className="points-rival">
           {total > rival.points ? (
@@ -502,6 +484,8 @@ const Title = ({ init, onStart, onBuild }: { init: InitResponse; onStart: () => 
           {init.newcomer && (
             <>
               Fall off yourself and your run ends there.
+              <br />
+              Harder hits score more points.
               <br />
             </>
           )}
