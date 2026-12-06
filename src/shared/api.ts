@@ -132,7 +132,7 @@ export type IslandRow = {
   peek: IslandPeek;
 };
 /** An island as it starts, for a thumbnail: ground, boulders and where everyone stands. */
-export type IslandPeek = { shape: string[]; you: Spot; foes: { x: number; y: number; kind: FoeKind | null }[]; rocks: Rock[]; ice: boolean; props: Prop[] };
+export type IslandPeek = { shape: string[]; you: Spot; foes: { x: number; y: number; kind: FoeKind | null }[]; rocks: Rock[]; ice: boolean; props: Prop[]; look?: number };
 export const peekOf = (level: Level): IslandPeek => ({
   shape: level.shape,
   you: level.you,
@@ -140,5 +140,6 @@ export const peekOf = (level: Level): IslandPeek => ({
   rocks: level.rocks ?? [],
   ice: !!level.ice,
   props: level.props ?? [],
+  ...(level.look !== undefined ? { look: level.look } : {}),
 });
 export type HallIslandsResponse = { rows: IslandRow[] };

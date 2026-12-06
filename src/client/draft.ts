@@ -3,6 +3,7 @@ import { CELL, COLS, FOE_KINDS, ROWS } from '../shared/sim';
 import type { Prop } from '../shared/props';
 import type { Fence, FoeKind, Level, Rock, Spot } from '../shared/sim';
 import { canStand, clearOf } from '../shared/validate';
+import { lookOf } from './island';
 
 export type DraftFoe = Spot & { kind: FoeKind };
 
@@ -23,12 +24,14 @@ export type Draft = {
   /** The island-wide things. */
   tide: boolean;
   jelly: boolean;
+  /** The island's look (see client/island.ts), picked by the maker: it stays put while the outline changes. */
+  look: number;
 };
 
 const far = (a: Spot, b: Spot) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
 
 /** A fresh island to start from: a random outline with you and a few foes on it. */
-export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'wind' | 'turns' | 'tide' | 'jelly'>): Draft => {
+export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'wind' | 'turns' | 'tide' | 'jelly' | 'look'>): Draft => {
   const shape = randomShape(seed);
   const r = rng(seed + 7919);
   const cells: Spot[] = [];
@@ -58,6 +61,7 @@ export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'wind
     turns: keep?.turns ?? 3,
     tide: keep?.tide ?? false,
     jelly: keep?.jelly ?? false,
+    look: keep?.look ?? lookOf(shape),
   };
 };
 
@@ -77,4 +81,5 @@ export const draftLevel = (d: Draft, par = 0): Level => ({
   ...(d.tide ? { tide: true } : {}),
   ...(d.jelly ? { jelly: true } : {}),
   wits: 1,
+  look: d.look,
 });

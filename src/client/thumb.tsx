@@ -41,7 +41,7 @@ const drawPeek = (canvas: HTMLCanvasElement, peek: IslandPeek) => {
   if (!ctx) return;
   ctx.imageSmoothingEnabled = false;
   ctx.translate(-x0, -y0);
-  ctx.drawImage(makeIsland(peek.shape, peek.ice), 0, 0);
+  ctx.drawImage(makeIsland(peek.shape, peek.ice, [], false, peek.look), 0, 0);
   const level = { shape: peek.shape, you: peek.you, foes: [], turns: 1, par: 0, props: peek.props };
   drawThingsGround(ctx, level, 0, 0, [], []);
   const things = [

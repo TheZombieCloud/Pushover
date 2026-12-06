@@ -1361,3 +1361,13 @@ html.card .scene {
   max-height: none;
   object-fit: contain;
 }
+
+/* The editor's look button: a patch of the island's grass. */
+.look-swatch {
+  display: block;
+  width: calc(14 * var(--px));
+  height: calc(10 * var(--px));
+  box-shadow:
+    0 0 0 var(--px) var(--ink),
+    inset 0 calc(-2 * var(--px)) 0 rgba(0, 0, 0, 0.25);
+}

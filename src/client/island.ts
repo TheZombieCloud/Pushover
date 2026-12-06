@@ -280,6 +280,10 @@ const RUINS: Theme = {
 
 const LOOKS = [GRASS, AUTUMN, MOOR, STEPPE, RUINS];
 
+/** Each look's name and grass colour, for the editor's look button. */
+export const LOOK_NAMES = ['Meadow', 'Autumn', 'Moor', 'Steppe', 'Ruins'] as const;
+export const lookSwatch = (look: number): string => (LOOKS[look] ?? GRASS).base;
+
 /**
  * The look an ordinary island gets, from where its grass is (cracked or not), so the
  * same island looks the same everywhere. The pool reuses some outlines a lot; the
@@ -378,8 +382,8 @@ const themeOf = (shape: string[], ice: boolean, jelly: boolean, look?: number): 
   jelly ? JELLY : ice ? ICE : LOOKS[look ?? lookOf(shape)]!;
 
 /** The two colours cracks are drawn in on this island (dark line, light edge), from its look. */
-export const crackInk = (shape: string[], ice = false, jelly = false): [string, string] => {
-  const theme = themeOf(shape, ice, jelly);
+export const crackInk = (shape: string[], ice = false, jelly = false, look?: number): [string, string] => {
+  const theme = themeOf(shape, ice, jelly, look);
   return theme === GRASS ? ['#2f5e2b', '#8fd36a'] : [theme.edge, theme.light];
 };
 

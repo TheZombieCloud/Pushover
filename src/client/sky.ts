@@ -286,8 +286,8 @@ const DAWN: SkyTheme = {
 const BY_LOOK = [MEADOW, GOLD, NIGHT, NOON, DAWN];
 
 /** The sky over an island: from its look, or dusk for ice and jelly days. */
-export const skyOf = (level: { shape: string[]; ice?: boolean; jelly?: boolean }): SkyTheme =>
-  level.ice || level.jelly ? DUSK : BY_LOOK[lookOf(level.shape)] ?? DUSK;
+export const skyOf = (level: { shape: string[]; ice?: boolean; jelly?: boolean; look?: number }): SkyTheme =>
+  level.ice || level.jelly ? DUSK : BY_LOOK[level.look ?? lookOf(level.shape)] ?? DUSK;
 
 // ---- sky ----
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];

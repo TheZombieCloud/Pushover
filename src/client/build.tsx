@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import { BOARD_W, BUMPER_R, CELL, COLS, FOE_KINDS, MAX_FOES, MAX_ROCKS, ROCK_SIZES, ROWS, STAY, createState, movesAt } from '../shared/sim';
+import { BOARD_W, BUMPER_R, CELL, COLS, FOE_KINDS, LOOK_COUNT, MAX_FOES, MAX_ROCKS, ROCK_SIZES, ROWS, STAY, createState, movesAt } from '../shared/sim';
 import type { Rock, Spot } from '../shared/sim';
 import { ISLAND_THINGS, MAX_PROPS, PROP_KINDS, PROP_SPECS, THING_INFO } from '../shared/props';
 import type { IslandThing, Prop, PropKind } from '../shared/props';
@@ -27,6 +27,7 @@ import {
 import { draftLevel, starter } from './draft';
 import type { Draft } from './draft';
 import { KIND_INFO } from './kinds';
+import { LOOK_NAMES, lookSwatch } from './island';
 import { ISLAND_H, Scene } from './scene';
 import type { Layout } from './scene';
 import { sfx } from './sound';
@@ -442,6 +443,12 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
     commit({ ...draft, ice: !draft.ice });
     setNote(draft.ice ? 'No ice.' : 'Ice: everything slides further.');
   };
+  /** Each tap moves on to the next look: the grass, the rock and the sky behind. */
+  const nextLook = () => {
+    const look = (draft.look + 1) % LOOK_COUNT;
+    commit({ ...draft, look });
+    setNote(draft.ice || draft.jelly ? `${LOOK_NAMES[look]}. Ice and jelly keep their own look.` : `${LOOK_NAMES[look]}.`);
+  };
   /** Each tap turns the wind a step clockwise, starting from north; after north-west, none. */
   const turnWind = () => {
     const at = draft.wind === null ? -1 : WIND_STEPS.findIndex((w) => w === draft.wind);
@@ -534,6 +541,9 @@ export const Build = ({ draft, onChange, onNext, onClose }: BuildProps) => {
           <div className="options">
             <button className="nine btn opt" onClick={shuffle} aria-label="Shuffle: a new random island" title="Shuffle">
               <img className="px" src={icon('shuffle')} alt="" style={{ width: `calc(${sw} * var(--px))`, height: `calc(${sh} * var(--px))` }} />
+            </button>
+            <button className="nine btn opt" onClick={nextLook} aria-label={`Look: ${LOOK_NAMES[draft.look] ?? ''}. Tap for the next`} title="Look">
+              <span className="look-swatch" style={{ background: lookSwatch(draft.look) }} aria-hidden="true" />
             </button>
             <button className={`nine btn opt ${draft.ice ? 'on' : ''}`} onClick={toggleIce} aria-pressed={draft.ice} aria-label="Ice" title="Ice">
               <img className="px" src={terrainPip('ice')} alt="" style={{ width: 'calc(16 * var(--px))', height: 'calc(14 * var(--px))' }} />

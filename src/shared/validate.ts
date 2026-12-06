@@ -1,4 +1,4 @@
-import { BUMPER_R, CELL, COLS, FOE_KINDS, MAX_FOES, MAX_ROCKS, MAX_TURNS, RADIUS, ROCK_SIZES, ROWS, isGround, isValidMove, reachOf, runLevel } from './sim.ts';
+import { BUMPER_R, CELL, COLS, FOE_KINDS, LOOK_COUNT, MAX_FOES, MAX_ROCKS, MAX_TURNS, RADIUS, ROCK_SIZES, ROWS, isGround, isValidMove, reachOf, runLevel } from './sim.ts';
 import type { Fence, Foe, Level, Move, Rock, Spot, StarGoal } from './sim.ts';
 import { MAX_PROPS, PROP_KINDS, PROP_SPECS } from './props.ts';
 import type { Prop } from './props.ts';
@@ -305,6 +305,7 @@ export const checkLevel = (raw: unknown, rawSolution: unknown): Checked => {
     // The editor sends this since foes began to mind the things on an island. One
     // sent without it (an older page still open) plays, and is checked, the old way.
     ...(raw.wits === 1 ? { wits: 1 } : {}),
+    ...(typeof raw.look === 'number' && Number.isInteger(raw.look) && raw.look >= 0 && raw.look < LOOK_COUNT ? { look: raw.look } : {}),
   };
 
   // The maker's own line proves it can be beaten, and sets par.

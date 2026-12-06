@@ -140,7 +140,12 @@ export type Level = Terrain & {
    * still stand.
    */
   wits?: 1;
+  /** The look (0-4: meadow, autumn, moor, steppe, ruins) its maker picked; without one, it comes from the outline. */
+  look?: number;
 };
+
+/** How many looks an ordinary island can have (see client/island.ts). */
+export const LOOK_COUNT = 5;
 
 /** `spent`: a bomb that has already gone off. */
 export type Body = { x: number; y: number; vx: number; vy: number; alive: boolean; spent?: boolean };

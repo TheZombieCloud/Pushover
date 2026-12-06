@@ -434,7 +434,7 @@ export class Scene {
     this.layout = layout;
     this.level = level;
     this.mask = groundMask(level.shape);
-    this.island = makeIsland(level.shape, !!level.ice, [], !!level.jelly);
+    this.island = makeIsland(level.shape, !!level.ice, [], !!level.jelly, level.look);
     this.sky = canvas; // replaced in resize()
     this.theme = skyOf(level);
     this.makeWeather();
@@ -484,12 +484,12 @@ export class Scene {
 
   /** Show a different island (the editor redraws as it is painted). */
   setLevel(level: Level) {
-    const redraw = level.shape !== this.level.shape || !!level.ice !== !!this.level.ice || !!level.jelly !== !!this.level.jelly;
+    const redraw = level.shape !== this.level.shape || !!level.ice !== !!this.level.ice || !!level.jelly !== !!this.level.jelly || level.look !== this.level.look;
     this.level = level;
     this.liveFor = null;
     if (!redraw) return;
     this.mask = groundMask(level.shape);
-    this.island = makeIsland(level.shape, !!level.ice, [], !!level.jelly);
+    this.island = makeIsland(level.shape, !!level.ice, [], !!level.jelly, level.look);
     const theme = skyOf(level);
     if (theme === this.theme) return;
     this.theme = theme;
@@ -502,7 +502,7 @@ export class Scene {
     const next = gone ?? [];
     if (next.length === this.gone.length) return;
     this.gone = [...next];
-    this.island = makeIsland(this.level.shape, !!this.level.ice, this.gone, !!this.level.jelly);
+    this.island = makeIsland(this.level.shape, !!this.level.ice, this.gone, !!this.level.jelly, this.level.look);
     this.mask = this.gone.length ? liveMask(this.level.shape, this.gone) : groundMask(this.level.shape);
   }
 
@@ -1400,7 +1400,7 @@ export class Scene {
             );
           continue;
         }
-        const [dark, light] = crackInk(shape, !!this.level.ice, !!this.level.jelly);
+        const [dark, light] = crackInk(shape, !!this.level.ice, !!this.level.jelly, this.level.look);
         const flip = (r + c) % 2 === 1;
         const pattern = flip ? CRACK_B : CRACK_A;
         pattern.forEach((line, y) =>
