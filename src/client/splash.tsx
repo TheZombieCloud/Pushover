@@ -6,10 +6,10 @@ import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { InitResponse } from '../shared/api';
 import { DIR } from '../shared/dirs';
-import { STAY, cloneState, createState, isMoving, launch, movesAt, reaches, step } from '../shared/sim';
+import { STAY, beginTurn, cloneState, createState, endTurn, isMoving, movesAt, reaches, step } from '../shared/sim';
 import type { Move, Spot } from '../shared/sim';
 import { call } from './api';
-import { showPush } from './guide';
+import { actsLater, showOf } from '../shared/show';
 import { Scene } from './scene';
 import type { Layout } from './scene';
 import { fmtCountdown, msToNextIsland, useNow } from './time';
@@ -25,6 +25,8 @@ const GO_AT = 130;
 const WINDUP = 16;
 const TICKS_PER_FRAME = 0.5;
 const REST = 110;
+/** Frames between the first turn and the second, when the card plays two. */
+const BETWEEN = 70;
 
 // Inline feed card: today's island, live. The card plays one push over and over
 // (unless reduced motion is asked for): the hand aims, everyone moves at once, a slime goes over the edge.
@@ -54,8 +56,9 @@ export const Splash = () => {
     const { level } = data.puzzle;
     const sc = new Scene(canvas.current, level, layout);
     scene.current = sc;
+    sc.setNames(data.puzzle.names ?? []);
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const push = still ? null : showPush(level);
+    const push = still ? null : showOf(level);
     const reach = reaches(!!level.ice);
     const start = createState(level);
     let state = cloneState(start);
@@ -65,18 +68,24 @@ export const Splash = () => {
     let rest = 0;
     let sliding = false;
     let raf = 0;
+    const later = actsLater(level);
+    let second = false;
+    let between = 0;
+    const go = (turn: number, mine: Move) => {
+      const all = movesAt(level, state, turn, mine);
+      const ev = beginTurn(state, level, all);
+      sc.launched(state, all);
+      if (ev.length) sc.events(ev, state);
+      sliding = true;
+      acc = 0;
+    };
 
     const logic = () => {
       frame++;
       if (!push) return;
       t++;
-      if (t === GO_AT + WINDUP) {
-        const all = movesAt(level, state, 0, push);
-        launch(state, all);
-        sc.launched(state, all);
-        sliding = true;
-        acc = 0;
-      }
+      if (t === GO_AT + WINDUP) go(0, push);
+      if (between > 0 && --between === 0) go(1, STAY);
       if (sliding) {
         acc += TICKS_PER_FRAME;
         while (acc >= 1 && sliding) {
@@ -86,18 +95,34 @@ export const Splash = () => {
           if (ev.length) sc.events(ev, state);
           if (!isMoving(state)) {
             sliding = false;
-            rest = REST;
+            for (const b of state.bodies) {
+              b.vx = 0;
+              b.vy = 0;
+            }
+            const after = endTurn(state, level);
+            if (after.length) {
+              sc.events(after, state);
+              sc.setGone(state.gone);
+            }
+            if (later && !second && state.bodies[0]?.alive) {
+              second = true;
+              between = BETWEEN;
+            } else rest = REST;
           }
         }
       } else if (rest > 0 && --rest === 0 && !sc.busy()) {
         state = cloneState(start);
         sc.reset();
+        sc.setGone(state.gone);
+        second = false;
         t = 0;
-      } else if (rest === 0 && t > GO_AT + WINDUP) rest = 1; // effects still playing: look again next frame
+      } else if (rest === 0 && between === 0 && !sliding && t > GO_AT + WINDUP) rest = 1; // effects still playing: look again next frame
     };
 
     const draw = () => {
       if (!push) return void sc.draw({ state, arrows: movesAt(level, state, 0, STAY), frame });
+      // Between the turns: what everyone does next, and what the island does (flames, the tide...).
+      if (between > 0) return void sc.draw({ state, arrows: movesAt(level, state, 1, STAY), frame });
       if (t >= GO_AT + WINDUP) return void sc.draw({ state, arrows: null, frame });
       // The hand drags out from your slime and your arrow grows after it.
       const u = t < DRAG_FROM ? 0 : Math.min(1, (t - DRAG_FROM) / (DRAG_TO - DRAG_FROM));
@@ -131,8 +156,17 @@ export const Splash = () => {
 
   if (error) return <div className="screen-msg">{error}</div>;
   if (!data) return <div className="screen-msg">…</div>;
-  const { puzzle, standing, streak, stars, players, clears } = data;
+  const { puzzle, standing, streak, stars, players, clears, cameo } = data;
   const foes = puzzle.level.foes.length;
+  // Real players on this island: the hook before anything else.
+  const named = (puzzle.names ?? []).filter((n): n is string => !!n);
+  const hook = cameo
+    ? 'You’re one of the slimes on this island'
+    : named.length === 1
+      ? `u/${named[0]} is on this island. Push them off.`
+      : named.length > 1
+        ? `u/${named[0]} and ${named.length - 1} more are on this island`
+        : null;
   // The dare above the button: how few have cleared it, once enough have tried.
   const dare =
     clears === 0
@@ -162,7 +196,7 @@ export const Splash = () => {
           </span>
         </div>
         <div className="spacer" />
-        {!standing && players >= 5 && <p className="outlined center-text">{dare}</p>}
+        {!standing && (hook || players >= 5) && <p className="outlined center-text">{hook ?? dare}</p>}
         <button className={`nine btn gold big ${standing ? '' : 'beckon'}`} onClick={(e) => requestExpandedMode(e.nativeEvent, 'game')}>
           {standing ? (standing.mine.best === foes ? 'See results' : 'Try again') : 'Play'}
           <span className="sub">

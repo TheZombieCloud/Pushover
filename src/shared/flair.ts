@@ -17,12 +17,20 @@ export const FLAIR_TIERS: Tier[] = [
   { min: 1, title: 'Pusher', mark: '★', backgroundColor: '#ffcd3c', textColor: 'dark' },
 ];
 
-/** The flair for a player with this streak and this many stars, or null if they have neither. */
-export const playerFlair = (streak: number, stars: number): PlayerFlair | null => {
-  if (streak < 1 && stars < 1) return null;
+/**
+ * The flair for a player with this streak and this many stars, or null if they have
+ * neither. One highlight goes on the end for the day it's true, best first:
+ *   crown    the number of yesterday's daily, if they finished #1 on it (gold)
+ *   island   the number of today's daily, if they're one of its slimes (green)
+ */
+export const playerFlair = (streak: number, stars: number, island: number | null = null, crown: number | null = null): PlayerFlair | null => {
+  if (streak < 1 && stars < 1 && !island && !crown) return null;
   const tier = FLAIR_TIERS.find((t) => stars >= t.min);
   const days = streak > 0 ? `${streak}-day streak` : null;
-  if (!tier) return { text: `Pushover · ${days}`, backgroundColor: '#ffcd3c', textColor: 'dark' };
-  const parts = [`${tier.mark} ${stars}`, tier.title, days].filter((p): p is string => !!p);
+  const on = crown ? `#1 on No. ${crown}` : island ? `slime on No. ${island}` : null;
+  const parts = (tier ? [`${tier.mark} ${stars}`, tier.title, days, on] : ['Pushover', days, on]).filter((p): p is string => !!p);
+  if (crown) return { text: `🏆 ${parts.join(' · ')}`, backgroundColor: '#ffcd3c', textColor: 'dark' };
+  if (on) return { text: `🟢 ${parts.join(' · ')}`, backgroundColor: '#3fae5a', textColor: 'light' };
+  if (!tier) return { text: parts.join(' · '), backgroundColor: '#ffcd3c', textColor: 'dark' };
   return { text: parts.join(' · '), backgroundColor: tier.backgroundColor, textColor: tier.textColor };
 };

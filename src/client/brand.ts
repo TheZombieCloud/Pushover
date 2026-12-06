@@ -1,16 +1,18 @@
 import { makeIsland } from './island';
 import { CLOUD_FRONT, CLOUD_MID, cloudSprites, makeBank } from './sky';
-import { FOES, YOU, drawSlime } from './sprites';
+import { FOES, YOU, drawRows, drawSlime } from './sprites';
 import type { Face, FrameName, Ramp } from './sprites';
 
 /*
- * Brand images for the subreddit and the app listing. Not part of the game: the
- * demo build serves this page (demo/brand.html) and scripts/brand.mjs screenshots
- * each canvas into docs/brand.
+ * Brand images for the subreddit and the app listing. Not part of the game: the demo
+ * build serves this page (demo/brand.html), scripts/brand.mjs screenshots the icon and
+ * banner into docs/brand, and marketing/render.mjs the app's icon and the catalog
+ * posters into marketing/.
  *
- * Both share one idea and one pixel size: your slime, big, crowned and smug, on a
- * sunburst, with the foes it has just sent flying. The foes are the game's own
- * sprites; the big slime is drawn here, pixel by pixel.
+ * The icon and the banner show the game's verb: your slime, big, crowned and smug,
+ * shoving a foe off the edge of its island. The foes are the game's own sprites; the
+ * big slime is drawn here, pixel by pixel. The catalog posters show the icon's pair from
+ * further back, on a sunburst.
  */
 
 type Ctx = CanvasRenderingContext2D;
@@ -50,179 +52,10 @@ const sunburst = (ctx: Ctx, w: number, h: number, ox: number, oy: number, glow: 
     }
 };
 
-/**
- * The big slime, its top at `top`, with face and crown. On the ground it is a wide
- * dome looking smug; `leap` makes it taller with a rounded underside and an open,
- * delighted mouth, for mid-jump.
- */
-const king = (ctx: Ctx, cx: number, top: number, leap = false) => {
-  const w = leap ? 42 : 46;
-  const h = leap ? 40 : 35;
-  const inside = (x: number, y: number) => {
-    const i = y - top;
-    if (i < 0 || i >= h) return false;
-    const t = (i + 0.5) / h;
-    const half = t < 0.7 ? (w / 2) * Math.sqrt(Math.max(0, 1 - ((0.7 - t) / 0.7) ** 2)) : (w / 2) * (1 - ((t - 0.7) / 0.3) ** 2 * (leap ? 0.45 : 0.1));
-    return Math.abs(x + 0.5 - cx) <= half;
-  };
-  const edge = (x: number, y: number) => {
-    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.abs(dx) + Math.abs(dy) <= 3 && !inside(x + dx, y + dy)) return true;
-    return false;
-  };
-  if (!leap) {
-    // Shadow on the ground.
-    ctx.fillStyle = 'rgba(26, 16, 38, 0.45)';
-    ctx.fillRect(cx - 21, top + h - 1, 42, 2);
-    ctx.fillRect(cx - 18, top + h + 1, 36, 1);
-  }
-  for (let y = top; y < top + h; y++)
-    for (let x = cx - w / 2 - 1; x <= cx + w / 2 + 1; x++) {
-      if (!inside(x, y)) continue;
-      const u = (x - cx) / (w / 2);
-      const v = (y - top) / h;
-      let color = YOU.b;
-      if (v > 0.8 || u > 0.62 + (0.5 - v) * 0.3) color = YOU.d;
-      if (u < -0.15 && v < 0.42 && u + v < 0.12) color = YOU.l;
-      // The glint low on the far side, the way light passes through jelly.
-      if (v > 0.72 && v < 0.86 && u > 0.18 && u < 0.62 && u - v < -0.3) color = YOU.l;
-      if (edge(x, y)) color = INK;
-      px(ctx, x, y, color);
-    }
-  // Shine.
-  px(ctx, cx - 15, top + 7, '#ffffff', 6, 3);
-  px(ctx, cx - 17, top + 9, '#ffffff', 3, 4);
-  px(ctx, cx - 16, top + 15, '#ffffff', 2, 2);
-
-  // Face: big eyes with glints, set brows, a one-sided grin, a blush.
-  const ey = top + (leap ? 16 : 15);
-  for (const side of [-1, 1]) {
-    const ex = cx + side * 9 - 2;
-    px(ctx, ex, ey + 1, INK, 5, 8);
-    px(ctx, ex + 1, ey, INK, 3, 10);
-    px(ctx, ex + 1, ey + 1, '#ffffff', 2, 3);
-    px(ctx, ex + 3, ey + 6, '#ffffff', 1, 1);
-    // Brows, lower at the inside: it means business. None when it's just happy.
-    if (!leap) for (let k = 0; k < 7; k++) px(ctx, ex - 1 + (side < 0 ? k : 6 - k), ey - 5 + Math.floor(k / 2), INK, 1, 2);
-    px(ctx, cx + side * 15 - 2, ey + 11, YOU.cheek, 5, 2);
-  }
-  if (leap) {
-    // Mouth wide open: teeth along the top, tongue at the bottom.
-    px(ctx, cx - 6, ey + 11, INK, 13, 8);
-    px(ctx, cx - 5, ey + 19, INK, 11, 1);
-    px(ctx, cx - 7, ey + 11, INK, 15, 2);
-    px(ctx, cx - 5, ey + 12, '#ffffff', 11, 2);
-    px(ctx, cx - 4, ey + 15, '#7a1f3d', 9, 4);
-    px(ctx, cx - 3, ey + 16, '#ff7b93', 7, 3);
-  } else {
-    px(ctx, cx - 4, ey + 12, INK, 9, 2);
-    px(ctx, cx + 5, ey + 10, INK, 2, 3);
-    px(ctx, cx - 5, ey + 11, INK, 2, 2);
-    px(ctx, cx - 2, ey + 14, INK, 6, 1);
-    px(ctx, cx - 2, ey + 12, '#ffffff', 5, 1);
-  }
-
-  // Crown: three points with jewels. Ink silhouette first, then the gold inside it.
-  const cy = top - 8;
-  const points: [number, number][] = [[cx - 9, 6], [cx, 8], [cx + 9, 6]];
-  for (const [x0, tall] of points)
-    for (let k = 0; k < tall; k++) {
-      const half = Math.floor((k * 4) / tall);
-      px(ctx, x0 - half - 2, cy + 8 - tall + k, INK, half * 2 + 4, 1);
-    }
-  px(ctx, cx - 14, cy + 8, INK, 28, 8);
-  for (const [x0, tall] of points)
-    for (let k = 2; k < tall; k++) {
-      const half = Math.floor(((k - 2) * 4) / tall);
-      px(ctx, x0 - half - 1, cy + 8 - tall + k, k === 2 ? '#fff3a8' : GOLD, half * 2 + 2, 1);
-    }
-  px(ctx, cx - 12, cy + 8, GOLD, 24, 4);
-  px(ctx, cx - 12, cy + 8, '#fff3a8', 24, 1);
-  px(ctx, cx - 12, cy + 12, '#e09a26', 24, 2);
-  for (const x of [cx - 8, cx, cx + 8]) {
-    px(ctx, x - 2, cy + 9, INK, 4, 4);
-    px(ctx, x - 1, cy + 10, x === cx ? '#ee4b5a' : '#36d6c8', 2, 2);
-  }
-};
-
-const star = (ctx: Ctx, x: number, y: number) => {
-  for (const [dx, dy] of [[0, -2], [2, 0], [-2, 0], [0, 2]] as const) px(ctx, x + dx, y + dy, GOLD, 2, 2);
-  px(ctx, x, y, '#ffffff', 2, 2);
-};
-
 const foe = (ctx: Ctx, x: number, footY: number, ramp: Ramp, frame: FrameName, face: Face) =>
   drawSlime(ctx, x, footY, ramp, { frame, lookX: 1, lookY: 0, blink: false, crown: false, face });
 
-// ---- the icon ----
-// 64 x 64 art pixels at 8x: a slime smashing out through the screen at you. The
-// picture is the screen; in its middle is a jagged hole with cracks running to the
-// edges and shards of glass flying off, and the slime, tilted mid-leap and bigger
-// than the hole, is coming through it. Reddit crops icons to a circle; everything
-// that matters sits inside that.
-const icon = (id: string, scale: number) => {
-  const S = 64;
-  const ctx = artboard(id, S, S, scale);
-  const mx = 32;
-  const my = 34;
-  const TEETH = 9;
-  /** How far the hole's jagged edge is from the middle, in each direction. */
-  const holeEdge = (angle: number) => {
-    const t = (((angle / (Math.PI * 2)) * TEETH) % 1 + 1) % 1;
-    return 19 + Math.abs(t - 0.5) * 2 * 9;
-  };
-  sunburst(ctx, S, S, mx, my, 40);
-  for (let y = 0; y < S; y++)
-    for (let x = 0; x < S; x++) {
-      const dx = x + 0.5 - mx;
-      const dy = y + 0.5 - my;
-      const d = Math.sqrt(dx * dx + dy * dy) - holeEdge(Math.atan2(dy, dx));
-      if (d < -1.5) px(ctx, x, y, '#120a22'); // the dark behind the screen
-      else if (d < 0) px(ctx, x, y, '#eafaff'); // the broken edge of the glass
-      else if (d < 1.2) px(ctx, x, y, INK);
-    }
-  // Cracks from each point of the hole out to the edge of the picture.
-  for (let k = 0; k < TEETH; k++) {
-    const angle = ((k + 0.5) / TEETH) * Math.PI * 2;
-    const bend = k % 2 ? 0.16 : -0.14;
-    for (let r = 28; r < 48; r++) {
-      const wob = angle + (r > 36 ? bend : 0) * ((r - 36) / 12);
-      const x = mx + Math.cos(wob) * r;
-      const y = my + Math.sin(wob) * r;
-      px(ctx, x + 1, y + 1, INK);
-      px(ctx, x, y, '#eafaff');
-    }
-  }
-  // Shards of glass thrown outward.
-  const shard = (x: number, y: number, flip: boolean) => {
-    for (let k = 0; k < 4; k++) px(ctx, flip ? x + 3 - k : x, y + k, INK, k + 2, 1);
-    for (let k = 1; k < 4; k++) px(ctx, flip ? x + 4 - k : x + 1, y + k, k === 1 ? '#ffffff' : '#9fd8f5', k, 1);
-  };
-  shard(6, 12, false);
-  shard(53, 9, true);
-  shard(3, 44, true);
-  shard(56, 46, false);
-  shard(12, 56, false);
-  shard(47, 57, true);
-
-  // The slime on its own layer, tipped over as it leaps, then stamped on top.
-  const layer = document.createElement('canvas');
-  layer.width = S;
-  layer.height = S;
-  const lctx = layer.getContext('2d');
-  if (!lctx) return;
-  king(lctx, 32, 14, true);
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.translate(mx, my);
-  ctx.rotate(-0.21);
-  ctx.drawImage(layer, -32, -36);
-  ctx.restore();
-  // Speed lines behind it.
-  for (const [x, y] of [[44, 52], [48, 49], [40, 55]] as const) px(ctx, x, y, '#fff3e3', 5, 1);
-};
-
-// ---- the banner ----
-// 320 x 64 art pixels at 6x = 1920 x 384: a chain of floating islands, the big
-// slime on the first one, the name, and foes on the others or on their way off.
+// ---- the name, the islets and the sun: shared by the banner and the posters ----
 const LETTERS: Record<string, string[]> = {
   P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
   U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
@@ -256,86 +89,45 @@ const wordmark = (ctx: Ctx, text: string, x0: number, y0: number, pitch = 18) =>
 };
 
 /** A small floating island, cols x rows cells of lawn, drawn by the game's own island renderer. */
-const islet = (ctx: Ctx, x: number, y: number, cols: number, rows: number, ice = false) => {
+const islet = (ctx: Ctx, x: number, y: number, cols: number, rows: number, ice = false, look = 0) => {
   const shape = Array.from({ length: 22 }, (_, r) =>
     r >= 2 && r < 2 + rows ? '..' + '#'.repeat(cols) + '.'.repeat(20 - cols) : '.'.repeat(22)
   );
-  const img = makeIsland(shape, ice);
+  const img = makeIsland(shape, ice, [], false, look);
   ctx.drawImage(img, 14, 14, cols * 8 + 4, rows * 8 + 44, x - 2, y - 2, cols * 8 + 4, rows * 8 + 44);
 };
 
-const banner = (id: string, scale: number) => {
-  const W = 320;
-  const H = 64;
-  const ctx = artboard(id, W, H, scale);
-  sunburst(ctx, W, H, 50, 40, 44);
-
-  // The low sun, a few clouds, and the cloud bank behind the islands.
+/** The low sun, dithered at its rim. */
+const sun = (ctx: Ctx, cx: number, cy: number) => {
   for (let y = -20; y <= 20; y++)
     for (let x = -20; x <= 20; x++) {
       const d = Math.sqrt(x * x + y * y);
       const color = d <= 11 ? '#fff6d2' : d <= 14 ? '#ffe6a3' : d <= 19 && (x + y) % 2 === 0 ? '#fdc184' : null;
-      if (color) px(ctx, 292 + x, 22 + y, color);
+      if (color) px(ctx, cx + x, cy + y, color);
     }
-  const clouds = cloudSprites();
-  ctx.drawImage(clouds[2]!, 4, 4);
-  ctx.drawImage(clouds[1]!, 250, 2);
-  const mid = makeBank(256, 60, 22, CLOUD_MID);
-  for (let x = -30; x < W; x += 256) ctx.drawImage(mid, x, 46);
-
-  // Five islands at different heights: grass, then one frozen, to show the game's range.
-  islet(ctx, 14, 32, 10, 3);
-  islet(ctx, 112, 40, 5, 2);
-  islet(ctx, 166, 33, 4, 2);
-  islet(ctx, 214, 39, 6, 2, true);
-  islet(ctx, 278, 44, 4, 2);
-
-  wordmark(ctx, 'PUSHOVER', 100, 4);
-  king(ctx, 52, 9);
-
-  // Foes: one just hit and flying to the next island, the rest standing or falling.
-  star(ctx, 84, 37);
-  for (const [x, y, len] of [[90, 40, 5], [100, 36, 3], [200, 50, 3], [262, 52, 3]] as const) px(ctx, x, y, '#fff3e3', len, 1);
-  foe(ctx, 104, 46, FOES[0]!, 'squash', 'scared');
-  drawSlime(ctx, 136, 51, FOES[1]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false });
-  drawSlime(ctx, 182, 44, FOES[3]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false });
-  foe(ctx, 206, 60, FOES[5]!, 'tall', 'scared');
-  drawSlime(ctx, 232, 50, FOES[2]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false });
-  drawSlime(ctx, 252, 51, FOES[4]!, { frame: 'low', lookX: -1, lookY: 0, blink: false, crown: false });
-  drawSlime(ctx, 294, 55, FOES[0]!, { frame: 'idle', lookX: -1, lookY: 0, blink: true, crown: false });
-
-  // The front cloud bank, over the islands' undersides.
-  const front = makeBank(256, 60, 33, CLOUD_FRONT);
-  for (let x = -90; x < W; x += 256) ctx.drawImage(front, x, 57);
 };
 
 // ---- the catalog posters ----
-// The pictures Reddit shows in its games catalog (marketing/): the same scene as the
-// banner at a bigger pixel size, so it still reads when the placement is small. The
-// big slime has just hit the nearest foe and the others are already on their way off.
-const poster = (id: string, W: number, H: number, scale: number, kingX: number, wordX: number, cols: number, cast: [number, number, number, FrameName][]) => {
+// The pictures Reddit shows in its games catalog (marketing/): the icon's pair from
+// further back, on the banner's sky, at a pixel size big enough to read when the
+// placement is small. The king has just hit the nearest foe and the others are already
+// on their way off. `x0`, `y0` is the top-left of the king's body; each of the cast is
+// x, the y of its feet, its colour and its pose.
+type Cast = [number, number, number, FrameName][];
+const poster = (id: string, W: number, H: number, scale: number, x0: number, y0: number, wordX: number, wordY: number, cols: number, rows: number, cast: Cast) => {
   const ctx = artboard(id, W, H, scale);
-  sunburst(ctx, W, H, kingX, 60, 54);
+  sunburst(ctx, W, H, x0 + 40, y0 + 16, 54);
   const clouds = cloudSprites();
-  ctx.drawImage(clouds[1]!, W - 40, 34);
-  ctx.drawImage(clouds[2]!, kingX - 48, 30);
+  ctx.drawImage(clouds[1]!, W - 46, 33);
   const mid = makeBank(256, 60, 22, CLOUD_MID);
   for (let x = -30; x < W; x += 256) ctx.drawImage(mid, x, H - 20);
 
-  const ix = kingX - 36;
-  const edge = ix + cols * 8;
-  islet(ctx, ix, 64, cols, 3);
-  if (wordX > 0) wordmark(ctx, 'PUSHOVER', wordX, 5, 17);
-  king(ctx, kingX, 41);
-
-  // The one it just hit, then the ones further along: sliding, tipping, gone.
-  star(ctx, kingX + 27, 68);
-  for (const [x, y, len] of [[kingX + 31, 72, 4], [kingX + 32, 66, 3]] as const) px(ctx, x, y, '#fff3e3', len, 1);
-  foe(ctx, kingX + 41, 76, FOES[0]!, 'squash', 'scared');
-  drawSlime(ctx, kingX + 26, 88, FOES[3]!, { frame: 'low', lookX: -1, lookY: 0, blink: false, crown: false });
-  for (const [dx, footY, ramp, frame] of cast) {
-    if (footY < 80 && dx > 4) px(ctx, edge + dx - 13, footY - 5, '#fff3e3', 4, 1);
-    foe(ctx, edge + dx, footY, FOES[ramp]!, frame, 'scared');
+  islet(ctx, x0 + 82 - cols * 8, y0 + 27, cols, rows);
+  wordmark(ctx, 'PUSHOVER', wordX, wordY, 17);
+  shove(ctx, x0, y0, RIM, true);
+  for (const [x, footY, ramp, frame] of cast) {
+    if (footY < 80) px(ctx, x - 13, footY - 5, '#fff3e3', 4, 1);
+    foe(ctx, x, footY, FOES[ramp]!, frame, 'scared');
   }
 
   const front = makeBank(256, 60, 33, CLOUD_FRONT);
@@ -347,47 +139,449 @@ const H_FALL = 94;
 /**
  * The featuring video's opening and closing card, 150 x 100 at 10x. Reddit crops the
  * video to a wider shape in some places, so everything that matters sits in the middle
- * band (rows 17 to 83): the king on his islet at the left, the name stacked at the right,
- * and room under the name for a line of text added in the video.
+ * band (rows 17 to 83): the king on his islet at the left, running off the edge as he
+ * does in the icon, the name stacked at the right, and room under the name for a line
+ * of text added in the video.
  */
 const videoCard = (id: string, cast = true) => {
   const W = 150;
   const H = 100;
   const ctx = artboard(id, W, H, 10);
-  const kingX = 38;
-  const top = 33;
-  sunburst(ctx, W, H, kingX, top + 18, 54);
+  const x0 = -8;
+  const y0 = 32;
+  sunburst(ctx, W, H, 38, 51, 54);
   const clouds = cloudSprites();
-  ctx.drawImage(clouds[2]!, 2, 18);
+  if (!cast) ctx.drawImage(clouds[2]!, 2, 18);
   ctx.drawImage(clouds[1]!, W - 30, 8);
   const mid = makeBank(256, 60, 22, CLOUD_MID);
   for (let x = -30; x < W; x += 256) ctx.drawImage(mid, x, H - 16);
   if (cast) {
-    islet(ctx, kingX - 36, top + 23, 8, 3);
+    islet(ctx, x0 + 82 - 88, y0 + 27, 11, 3);
     wordmark(ctx, 'PUSH', 81, 17, 17);
     wordmark(ctx, 'OVER', 81, 39, 17);
-    drawCast(ctx, kingX, top);
+    shove(ctx, x0, y0, RIM, true);
   }
   const front = makeBank(256, 60, 33, CLOUD_FRONT);
   for (let x = -90; x < W; x += 256) ctx.drawImage(front, x, H - 6);
 };
 
-const drawCast = (ctx: Ctx, kingX: number, top: number) => {
-  king(ctx, kingX, top);
-  star(ctx, kingX + 27, top + 27);
-  for (const [x, y, len] of [[kingX + 31, top + 31, 4], [kingX + 32, top + 25, 3]] as const) px(ctx, x, y, '#fff3e3', len, 1);
-  foe(ctx, kingX + 38, top + 33, FOES[0]!, 'squash', 'scared');
-  drawSlime(ctx, kingX + 22, top + 47, FOES[3]!, { frame: 'low', lookX: -1, lookY: 0, blink: false, crown: false });
+// ---- the shove ----
+// The game's verb in one picture: the king throwing his whole weight into a foe at the
+// edge of his island, and the foe leaving it. Everything here is placed by hand as rows
+// of palette keys, the way sprites.ts draws the game's slimes, and lit like them from the
+// top-left. The banner shows the whole king; the icon comes in close on a bigger drawing
+// of him, so his face still reads at the size of a thumbnail.
+
+/** The king mid-shove, as the banner shows him. W shine; l b p m his cream from light to shade; n o his outline, lit side and dark; c blush; k ink; r light coming back up his shadow side. */
+const KING = [
+  '....................ooooooooo.........',
+  '................nnnnllllbbbppoo.......',
+  '.............nnnllllllllpppbbppo......',
+  '...........nnlllllllppppbbbbbbppo.....',
+  '.........nnlppppppppbbbbbbbbbbbppo....',
+  '.......nnllWWWbbbbbbbbbbbbbbbbbbppo...',
+  '......nllWWWWWkkbbbbbbbbbbbbbbbbbppo..',
+  '.....nllWWWWbbkkkkkbbbbbbbbbbbbkkppo..',
+  '....nllWWWbbbbbbkkkkkkbbbbbbbkkkkkppo.',
+  '...nllWWbbbbbbbbbbbkkkkbbbbkkkkkbbppo.',
+  '...nlllbbbbbbbbbbbkkkkkbbbkkkkbbbbppo.',
+  '..nllWWbbbbbbbbbbkkkkkbbbbkkbbbbbbppmo',
+  '..nllWbbbbbbbbbbbkWWkkbbbbbbbkkkkpppmo',
+  '.nlllbbbbbbbbbbbbkWkkkbbbbbbbkWkkppmmo',
+  '.nllbbbbbbbbbbbbbkkkkkbbbbbbbkkkkppmmo',
+  '.nlbbbbbbbbbbbbbbkkknkbbbbbbbkknkpmmro',
+  'nlbbbbbbbbbbbbbbbbkkkbbbbbbbbbkkppmmro',
+  'nbbbbbbbbbbbbccccbbbbbbbbbbbbbppccmmro',
+  'nbbbbbbbbbbbccccbbbbkkbbbbbbbkkppmmro.',
+  'nbbbbbbbbbbbbbbbbbbbbkkkkkkkkkppmmmro.',
+  'opbbbbbbbbbbbbbbbbbbbkWWWWWWWkpmmmmro.',
+  'opppbbbbbbbbbbbbbbbbbbkkWWWkkpmmmmro..',
+  'oppppppbbbbbbbbbbbppppppkkkppmmmmmro..',
+  '.opppppppppppppppppppppmmmmmmmmmmro...',
+  '.oppppppppppppppppmmmmmmpbbbbpmmmro...',
+  '..ooopppppmmmmmmmmmmppbbbppmmmmmmo....',
+  '.....oooooommmmmmmmmmmmmmmmmmmmmo.....',
+  '...........ooooooooooooooooooooo......',
+];
+
+/** His crown, tipped back. h y g gold from pale to deep; u q its outline, lit side and dark; t T and R D the gems. */
+const CROWN = [
+  '........u...........',
+  '.......uhq.....uq...',
+  '.......uhyq...uhgq..',
+  '..u....uhyyq..uyygq.',
+  '.uhq...uhyyquqyyygq.',
+  '.uhyquqhyyygqqyyygq.',
+  'uhhyyqqhhyyyyyyyyggq',
+  'uhyyyyyyyyRyyyyWtggq',
+  'qyyyyyyyyWRDyyytTguq',
+  'qyyWtyyyyyDyyygguqq.',
+  '.qytTyyyygggggqqq...',
+  '.qggggggguqqqq......',
+  '..qqqqqqqq..........',
+];
+
+/**
+ * The king again for the icon: half as big again and squashed a little by the shove, with
+ * brows, eyes and teeth heavy enough that two dark wedges and a grin are still there at
+ * 32 pixels. Same keys as KING, and o is also the sky coming back up the lower edge of
+ * each eye.
+ */
+const KING_NEAR = [
+  '...............................oooooooooooo..............',
+  '..............................olllllllbbbbboo............',
+  '........................nnnooollllllbbbbpppppoo..........',
+  '....................nnnnlllppppppppppppppppppppo.........',
+  '..................nnpppppppppppppppppppbbbbbppppo........',
+  '................nnlllpppppppppbbbbbbbbbbbbbbbppppo.......',
+  '..............nnllllllbbbbbbbbbbbbbbbbbbbbbbbbppppo......',
+  '............nnllllllbbbbbbbbbbbbbbbbbbbbbbbbbbbppppo.....',
+  '..........nnlllWWWllbkkbbbbbbbbbbbbbbbbbbbbbbbbbppppo....',
+  '.........nlllWWWWllbkkkkkkbbbbbbbbbbbbbbbbbbbbbbbppppo...',
+  '........nlllWWWWllbbbkkkkkkkkkbbbbbbbbbbbbbbbbbbkkpppo...',
+  '.......nlllWWWWllbbbbbbbkkkkkkkkkbbbbbbbbbbbkkkkkkkpppo..',
+  '......nlllWWWWlbbbbbbbbbbbkkkkkkkkkbbbbbbkkkkkkkkkbpppo..',
+  '.....nllllWWWlbbbbbbbbbbbkkkkkkkkkkbbbkkkkkkkkkbbbbpppo..',
+  '.....nlllWWlbbbbbbbbbbbbbkkkkkkkkkbbbbkkkkkkkbbbbbbppppo.',
+  '....nlllllbbbbbbbbbbbbbbbkWWWkkkkkbbbbbbkkkkkkkbbbbppppo.',
+  '....nlllllbbbbbbbbbbbbbbbkWWWkkkkkbbbbbbbkkkkkkkbbbppppo.',
+  '...nllllWWbbbbbbbbbbbbbbbkWWkkkkkkbbbbbbbkWWkkkkbbbpppmmo',
+  '...nllllWbbbbbbbbbbbbbbbbkkkkkkkkkbbbbbbbkWWkkkkbbppppmmo',
+  '..nlllllbbbbbbbbbbbbbbbbbkkkkkkkokbbbbbbbkWkkkkkbbpppmmmo',
+  '..nllllbbbbbbbbbbbbbbbbbbkkkkkknokbbbbbbbkkkkkokbbpppmmmo',
+  '..nlllbbbbbbbbbbbbbbbbbbbkkkkkookbbbbbbbbkkkknokbbppmmmmo',
+  '.nlllbbbbbbbbbbbbbbbbbbbbbkkkkkkbbbbbbbbbbkkookbbpppmmmmo',
+  '.nllbbbbbbbbbbbbbbbbbbbbbbbkkkkbbbbbbbbbbbbkkkbbbppmmmmro',
+  '.nlbbbbbbbbbbbbbbbcclcclbbbbbbbbbbbbbbbbbbbbbbbbpcccmmmro',
+  'nbbbbbbbbbbbbbbbbcclcclcbbbbbkkbbbbbbbbbbbbbbkkppccmmmmro',
+  'nbbbbbbbbbbbbbbbcclcclbbbbbbbkkkbbbbbbbbbbbbkkkppmmmmmro.',
+  'obbbbbbbbbbbbbbbbbbbbbbbbbbbbbkkkkkkkkkkkkkkkkppmmmmmro..',
+  'opppbbbbbbbbbbbbbbbbbbbbbbbbbbkWWWWpWWWWpWWWWkpmmmmmmro..',
+  'opppppbbbbbbbbbbbbbbbbbbbbbbbbbkWWWpWWWWpWWWkpmmmmmmro...',
+  'oppppppppbbbbbbbbbbbbbbbbbbbbbbkkWWWWWWWWWWkkmmmmmmmro...',
+  '.oppppppppppbbbbbbbbbbbbbbbbbbbbkkkWWWWWWkkkmmmmmmmro....',
+  '.oppppppppppppppbbbbbbbbbbbbbbbbbbkkkkkkkkmmmmmmmmmro....',
+  '..opppppppppppppppppppppppppppppppmmmmmmmmmmmmmmmmro.....',
+  '..opppppppppppppppppppppppppmmmmmmmmppppppmmmmmmmmro.....',
+  '...ooooppppppppppppmmmmmmmmmmmmmmpppppmmmmmmmmmmmro......',
+  '.......ooppppppmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmro.......',
+  '.........oooooooommmmmmmmmmmmmmmmmmmmmmmmmmmmmmmo........',
+  '.................ooooooooooooooooooooooooooooooo.........',
+];
+
+/** The icon's crown: three spikes with the far rim showing between them, tipped back by the shove. Same keys as CROWN. */
+const CROWN_NEAR = [
+  '.............u.............',
+  '............uhq............',
+  '............uhq.......u....',
+  '...........uhhyq.....uhq...',
+  '....u......uhyyq..q..uyq...',
+  '...uhq....uhyyygqqgquhygq..',
+  '...uhq..q.uhyyygqggguyygq..',
+  '..uhyyqqguhhyyyygqguhyyggq.',
+  '..uhygqgguhyyyyygqyyyyygggq',
+  '.uhyyygqgyyyRRyyyyyyWtyyggq',
+  'uhhhyyyyyyyWRRDyyyyyttTyggq',
+  'uhyyWtyyyyyRRDDyyyyyytTgggq',
+  'uyyyttTyyyyyDDyyyygggggggq.',
+  'qyyyytTyygggggggggqqqqqqq..',
+  'qggggggggqqqqqqqqq.........',
+  '.qqqqqqqq..................',
+];
+
+/** A glint off the crown. */
+const GLINT = ['.W.', 'WWW', '.W.'];
+
+/** The foe he has just hit: the game's slime, tipped over and leaving. B C D E red from light to shade; o outline and brows; r the sky's gloss. */
+const VICTIM = [
+  '............oo.......',
+  '...........oBCo......',
+  '........oooBBCCoo....',
+  '......ooBWWBCCCCDo...',
+  '.....oBWWBBCCCCCCDo..',
+  '....oBWBBBCCCCCCCCDo.',
+  '...oBBBooCCCCCCCCCDo.',
+  '...oBooCCCCCooCCCCDDo',
+  '..oBWBCCCCCCCCooCCDDo',
+  '..oBBCWWkCCCCCCCCDDEo',
+  '..oBCCWkkCCCWWkCCDDEo',
+  '..oCCCkkkCCCWkkCDDDEo',
+  '..oDCCkkkCCCkkkCDDro.',
+  '.oBCCCCCCCCCkkkDDDro.',
+  'oBCCCCCCCkkCDDCCDEro.',
+  'oCCCCCCCCkkDCCCDEro..',
+  '.oooDDDDDDDDDEEEro...',
+  '....oooooooEEEEoo....',
+  '...........oooo......',
+];
+
+/** The same foe for the icon, half as big again and knocked sideways by the shove: its peak swung over, brows up, eyes wide, mouth open. Same keys as VICTIM. */
+const SLIME_TILT = [
+  '.............ooo...............',
+  '.............oBo...............',
+  '...........ooBBCo..............',
+  '..........oBBBCCCo.............',
+  '........ooBWWBCCCo.............',
+  '.......oBWWWBBCCCCooo..........',
+  '.....ooBWWBBCCCCCCCCo..........',
+  '.....oBWBoooCCCCCCCCCoo........',
+  '...ooBBooCCCCCCCCCCCCCCo.......',
+  '...oBBCCCCCCCCCCCCCCCCCCo......',
+  '.ooBBCCCWWkkkCCCCCCCCCCCCo.....',
+  '.oBBCCCCWWkkkCCCCooooCCCCCoo...',
+  '.oBCCCCCkkkkkCCCCCCCCooCCCCo...',
+  'oBCCCCCCkkkkkCCCCCCCCCCCCCCDo..',
+  'oBCCCCCCkkkkkCCCCWWkkkCCCCCDDo.',
+  'oBCCCCCCCkkkCCCCCWWkkkCCCCDDDo.',
+  'oCCCCCCCCCCCCCCCCkkkkkCCCDDDDo.',
+  '.oCCCCCCCCCCCCCCCkkkkkCCDDDDDEo',
+  '.oCCCCCCCCCCCCCCCkkkkkCDDDDDDEo',
+  '..oCCCCCCCCCkkkCCCkkkDDDDDDDEro',
+  '..oCCCCCCCCkkkkkCCCCDDDDDDDEEro',
+  '...oCCCCCCCkkkkkCCCDDDDDDDEEEro',
+  '....oCCCCCCkEEEkCCDDDDDDDEEEro.',
+  '.....oCCCCCCkkkCDDDDDDDDEEEEro.',
+  '......oCCCCCCDDDDDDDDDEEEEEro..',
+  '.......ooCCCDDDDDDDDDEEEEEEro..',
+  '.........ooDDDDDDDDEEEEEEEro...',
+  '...........oooDDDDEEEEEEEoo....',
+  '..............ooooooooooo......',
+];
+
+/** Where the shove landed: white at the heart, gold at the tips. */
+const FLASH = [
+  '........g......',
+  '........y......',
+  '........yy.....',
+  '..g....yhy...g.',
+  '..yy...yhy..yy.',
+  '...yhy.yhhyyy..',
+  '....yhhhWhhy...',
+  '..gyhhWWWWhh...',
+  '....hhWWWWWhyyg',
+  '....yhhWWWhhy..',
+  '...yyyhhWhyhy..',
+  '..yy..yhhy.yyy.',
+  '.g....yhy....g.',
+  '......yy.......',
+  '......g........',
+];
+
+/**
+ * The end of his island, close: lawn (e f g L, dark to pale) over an uneven lip, the first
+ * courses of earth (o 2 3, dark to lit), a daisy, a pebble, a blossom, and a vine over the edge.
+ */
+const LEDGE = [
+  '...........................................e.e..e.....',
+  '.........................................fefeeffefe...',
+  '........................................gfggfgggLggf..',
+  'ffgffgffffffffffffffffffffffffffffffffffgggfggggLgLLf.',
+  'ggfgffffefeefeeeeefeeeeeefeeeeeefeeeefeffgggLggggLLLgf',
+  'gLgggfgggwggggLgggfggggggLgggfgcgggggLgggfggggLggLLLgf',
+  'ggLggggLwywgLggggggLlppggLgggLcycgLggggLgggLggggLLLLgf',
+  'LLLLLggLLwLLLLLLgggLppmmLLLLLggcLLLLLLLLgggLLLLLLLLLfe',
+  'ffeffLLLffefffffLLLLffeffffffLLLfeffffffLLLLfffeffffe.',
+  'eoeeoffeoeoeoooeffffeooeoeoooffeoeoeoooeffffeooeoeof..',
+  '33o333e3o33333o33ee333o33333o3e33o33333o3ee33o332o.f..',
+  '222o22222o222222o22222o22222o222222o22222o22222o...fg.',
+  '33o33333o33333o333333o33333o33333o333333o3333o.....e..',
+];
+
+/** Blades of that lawn standing in front of him: one pixel each, as x, y and key. */
+const BLADES: [number, number, string][] = [
+  [5, 59, 'f'], [6, 59, 'g'], [6, 58, 'g'], [7, 59, 'g'], [18, 59, 'g'], [19, 59, 'L'], [19, 58, 'g'], [27, 59, 'g'], [28, 59, 'g'], [28, 58, 'L'], [29, 59, 'f'],
+];
+
+/** The moon, lit from the top-left like everything else. */
+const MOON = [
+  '..lll..',
+  '.llllh.',
+  'lllllhh',
+  'llhlllh',
+  'llllhhh',
+  '.lhhhh.',
+  '..hhh..',
+];
+
+/** A night sky's stars, one pixel each, as x, y and key: W bright, a faint. */
+const STARS: [number, number, string][] = [
+  [4, 3, 'W'], [12, 5, 'a'], [22, 2, 'a'], [30, 6, 'W'], [38, 3, 'a'], [45, 9, 'a'], [60, 14, 'W'], [57, 22, 'a'], [28, 11, 'a'], [61, 48, 'a'], [52, 56, 'W'], [58, 60, 'a'],
+];
+
+const RED = FOES[0]!;
+// The king's r is one warm line of light coming back up his shadow side.
+const KING_INK = { W: '#ffffff', l: YOU.l, b: YOU.b, p: '#efc7a2', m: '#c98f94', n: '#94607a', o: YOU.o, c: YOU.cheek, k: INK, r: '#efc7a2' };
+const CROWN_INK = { W: '#ffffff', h: '#fff3a8', y: GOLD, g: '#e09a26', u: '#a85a22', q: '#5a3a14', t: '#36d6c8', T: '#1b9a94', R: '#ee4b5a', D: '#b02a4a' };
+const VICTIM_INK = { W: '#ffffff', B: RED.l, C: RED.b, D: RED.d, E: '#7c1a3c', o: RED.o, k: INK };
+const FLASH_INK = { W: '#ffffff', h: '#fff3a8', y: GOLD, g: '#e09a26' };
+// The ledge borrows from the king to keep the icon's palette small: his dark outline for its deepest earth, his creams for the pebble, his blush for the blossom.
+const LEDGE_INK = { e: '#1f4a2e', f: '#2f7838', g: '#5cb848', L: '#8ee060', o: YOU.o, 2: '#7d4a44', 3: '#a8694f', w: '#ffffff', y: GOLD, c: YOU.cheek, l: YOU.l, p: '#efc7a2', m: '#c98f94' };
+
+// In the icon the spark is white, so that it is not taken for part of the crown beside it.
+const HIT_INK = { W: '#ffffff', h: '#ffffff', y: '#fff3a8', g: GOLD };
+const STAR_INK = { l: '#fff3c4', h: '#e6d59a', W: '#ffffff', a: '#9db0f5' };
+
+/** The icon's sky at one time of day: its bands, top to bottom, and whether there are stars and a moon. */
+type Air = { sky: string[]; night: boolean };
+// A deep blue, so the icon keeps its edge on a white page and on a dark one.
+const DAY: Air = { sky: ['#2152b5', '#2c68cc', '#3a80df'], night: false };
+const NIGHT: Air = { sky: ['#141a40', '#1b2452', '#243064'], night: true };
+
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+/** Whether the game's ordered dither lets `amount` (0 to 1) through at (x, y). */
+const dither = (x: number, y: number, amount: number) => amount > (BAYER[(y & 3) * 4 + (x & 3)]! + 0.5) / 16;
+
+/** Flat bands of sky, each melting into the next over `soft` of a band's height in the game's ordered dither. */
+const bandedSky = (ctx: Ctx, w: number, h: number, bands: string[], soft: number) => {
+  const last = bands.length - 2;
+  for (let y = 0; y < h; y++) {
+    const t = ((y + 0.5) / h) * bands.length - 0.5;
+    const i = Math.max(0, Math.min(last, Math.floor(t)));
+    const f = (t - i - 0.5) / soft + 0.5;
+    for (let x = 0; x < w; x++) px(ctx, x, y, bands[dither(x, y, f) ? i + 1 : i]!);
+  }
+};
+
+/** The foe's shadow side on the sunburst: the pink of the sky coming back up it. */
+const RIM = '#d98aa5';
+
+/**
+ * The icon's pair, the king's body with its top-left at (x, y): the king close up, the foe
+ * he has just hit, tipped over beside him, and the spark where they met. `rim` is the
+ * light coming back up the foe's shadow side; `grounded` lays his shadow on the lawn.
+ */
+const shove = (ctx: Ctx, x: number, y: number, rim: string, grounded = false) => {
+  if (grounded) {
+    ctx.fillStyle = 'rgba(26, 16, 38, 0.45)';
+    ctx.fillRect(x + 5, y + 37, 47, 2);
+    ctx.fillRect(x + 11, y + 39, 39, 1);
+  }
+  drawRows(ctx, KING_NEAR, x, y, KING_INK);
+  drawRows(ctx, CROWN_NEAR, x + 18, y - 12, CROWN_INK);
+  drawRows(ctx, GLINT, x + 24, y - 12, KING_INK);
+  drawRows(ctx, SLIME_TILT, x + 51, y - 1, { ...VICTIM_INK, r: rim });
+  drawRows(ctx, FLASH, x + 49, y - 6, HIT_INK);
+};
+
+/** The banner's king (his body's top-left at x, y) with his crown riding behind. */
+const shover = (ctx: Ctx, x: number, y: number) => {
+  drawRows(ctx, KING, x, y, KING_INK);
+  drawRows(ctx, CROWN, x + 9, y - 9, CROWN_INK);
+};
+
+/** The foe he has just hit, its top-left at (x, y); `rim` is the light coming back up its shadow side. */
+const flier = (ctx: Ctx, x: number, y: number, rim: string) => drawRows(ctx, VICTIM, x, y, { ...VICTIM_INK, r: rim });
+
+/** Where the shove landed, centred on (x, y). */
+const burst = (ctx: Ctx, x: number, y: number) => drawRows(ctx, FLASH, x - 7, y - 7, FLASH_INK);
+
+// ---- the icon ----
+// 64 x 64 art pixels: the shove from close in. The king fills the left of the picture and
+// runs off its edge; the red foe he has just hit fills the right, tipped over and wide-eyed,
+// with one white spark where they met. Both faces sit inside the circle Reddit crops icons
+// to. By day it is 30 colours.
+const icon = (id: string, scale: number, air: Air) => {
+  const S = 64;
+  const ctx = artboard(id, S, S, scale);
+  bandedSky(ctx, S, S, air.sky, 0.5);
+  if (air.night) {
+    for (const [x, y, key] of STARS) drawRows(ctx, [key], x, y, STAR_INK);
+    drawRows(ctx, MOON, 51, 4, STAR_INK);
+  }
+  drawRows(ctx, LEDGE, -7, 53, LEDGE_INK);
+  // The foe's shadow side keeps its own red here: there is no room for another colour.
+  shove(ctx, -18, 21, RED.b);
+  for (const [x, y, key] of BLADES) drawRows(ctx, [key], x, y, LEDGE_INK);
+};
+
+// ---- the banner ----
+// 320 x 64 art pixels at 6x = 1920 x 384: a chain of floating islands, every one a
+// different land, the name, and the king shoving a foe off the first of them.
+const banner = (id: string, scale: number) => {
+  const W = 320;
+  const H = 64;
+  const ctx = artboard(id, W, H, scale);
+  sunburst(ctx, W, H, 92, 40, 44);
+  sun(ctx, 292, 22);
+  const clouds = cloudSprites();
+  ctx.drawImage(clouds[2]!, 2, 6);
+  ctx.drawImage(clouds[1]!, 250, 2);
+  const mid = makeBank(256, 60, 22, CLOUD_MID);
+  for (let x = -30; x < W; x += 256) ctx.drawImage(mid, x, 46);
+
+  // Every islet a different land: golden meadow, the king's green one, ruins, moor, ice, steppe.
+  islet(ctx, 4, 42, 3, 2, false, 1);
+  islet(ctx, 44, 33, 8, 3, false, 0);
+  islet(ctx, 140, 41, 5, 2, false, 4);
+  islet(ctx, 192, 34, 4, 2, false, 2);
+  islet(ctx, 236, 40, 5, 2, true);
+  islet(ctx, 284, 45, 4, 2, false, 3);
+
+  wordmark(ctx, 'PUSHOVER', 107, 4, 17);
+
+  // The one he's just hit, leaving over the edge; the rest watching, waiting their turn or falling.
+  flier(ctx, 115, 31, '#d98aa5');
+  shover(ctx, 68, 24);
+  burst(ctx, 111, 45);
+  drawSlime(ctx, 20, 52, FOES[5]!, { frame: 'idle', lookX: 1, lookY: 0, blink: false, crown: false });
+  drawSlime(ctx, 164, 52, FOES[1]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false, face: 'scared' });
+  drawSlime(ctx, 209, 45, FOES[3]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false });
+  foe(ctx, 230, 62, FOES[5]!, 'tall', 'scared');
+  drawSlime(ctx, 252, 50, FOES[2]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false });
+  drawSlime(ctx, 272, 51, FOES[4]!, { frame: 'low', lookX: -1, lookY: 0, blink: false, crown: false });
+  drawSlime(ctx, 300, 56, FOES[0]!, { frame: 'idle', lookX: -1, lookY: 0, blink: true, crown: false });
+
+  const front = makeBank(256, 60, 33, CLOUD_FRONT);
+  for (let x = -90; x < W; x += 256) ctx.drawImage(front, x, 57);
+};
+
+// The same scene cut to Reddit's desktop banner, 1072 x 128 or bigger: 335 x 40 art pixels
+// at 8x = 2680 x 320. The king and his shove on the left, the name in the middle, the
+// waiting foes on their islets to the right.
+const bannerWide = (id: string, scale: number) => {
+  const W = 335;
+  const H = 40;
+  const ctx = artboard(id, W, H, scale);
+  sunburst(ctx, W, H, 70, 22, 40);
+  sun(ctx, 318, 12);
+  const clouds = cloudSprites();
+  ctx.drawImage(clouds[2]!, 6, 1);
+  ctx.drawImage(clouds[1]!, 262, 0);
+  const mid = makeBank(256, 60, 22, CLOUD_MID);
+  for (let x = -30; x < W; x += 256) ctx.drawImage(mid, x, 33);
+
+  islet(ctx, 2, 27, 3, 2, false, 1);
+  islet(ctx, 34, 21, 8, 3, false, 0);
+  islet(ctx, 168, 27, 4, 2, false, 4);
+  islet(ctx, 238, 24, 4, 2, false, 2);
+  islet(ctx, 284, 27, 5, 2, true);
+
+  wordmark(ctx, 'PUSHOVER', 112, 4, 17);
+
+  flier(ctx, 105, 18, '#d98aa5');
+  shover(ctx, 58, 11);
+  burst(ctx, 101, 32);
+  drawSlime(ctx, 18, 37, FOES[5]!, { frame: 'idle', lookX: 1, lookY: 0, blink: false, crown: false });
+  drawSlime(ctx, 192, 38, FOES[1]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false, face: 'scared' });
+  drawSlime(ctx, 255, 35, FOES[3]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false });
+  drawSlime(ctx, 298, 38, FOES[2]!, { frame: 'idle', lookX: -1, lookY: 0, blink: false, crown: false });
+  drawSlime(ctx, 318, 38, FOES[4]!, { frame: 'low', lookX: -1, lookY: 0, blink: true, crown: false });
+
+  const front = makeBank(256, 60, 33, CLOUD_FRONT);
+  for (let x = -90; x < W; x += 256) ctx.drawImage(front, x, 37);
 };
 
 const start = () => {
   document.body.style.margin = '0';
   document.body.style.background = '#1d1236';
-  icon('icon', 8); // 512 x 512
+  icon('icon', 8, DAY); // 512 x 512, the subreddit's icon
   banner('banner', 6); // 1920 x 384
-  icon('icon-large', 16); // 1024 x 1024, the app's own icon
-  poster('featuring', 150, 100, 10, 50, 8, 11, [[10, 66, 1, 'squash'], [30, 52, 2, 'tall'], [20, H_FALL, 5, 'tall']]); // 1500 x 1000
-  poster('tile', 220, 100, 8, 40, 80, 14, [[-9, 73, 1, 'idle'], [14, 60, 2, 'tall'], [44, 46, 4, 'squash'], [22, H_FALL, 5, 'tall'], [62, 80, 0, 'tall']]); // 1760 x 800
+  bannerWide('banner-wide', 8); // 2680 x 320, Reddit's desktop banner
+  icon('icon-large', 16, DAY); // 1024 x 1024, the app's own icon
+  icon('icon-night', 8, NIGHT); // the same after dark, kept as an alternate
+  icon('icon-night-large', 16, NIGHT);
+  poster('featuring', 150, 100, 10, 4, 42, 8, 3, 11, 2, [[104, 70, 1, 'squash'], [134, 56, 2, 'tall'], [114, H_FALL, 5, 'tall']]); // 1500 x 1000
+  poster('tile', 220, 100, 8, 6, 32, 80, 5, 14, 3, [[110, 50, 1, 'squash'], [134, 66, 2, 'tall'], [160, 47, 4, 'squash'], [142, H_FALL, 5, 'tall'], [184, 80, 3, 'tall']]); // 1760 x 800
   videoCard('backdrop', false); // 1500 x 1000, behind the video: sky only, so the words stand clear
   videoCard('video-card'); // 1500 x 1000, opens and closes the video
   document.body.dataset.ready = '1';

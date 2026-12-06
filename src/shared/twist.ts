@@ -1,3 +1,5 @@
+import { THING_INFO } from './props.ts';
+import type { ThingKind } from './props.ts';
 import type { Terrain } from './sim.ts';
 
 /** What's different about an island, in a name and one short rule. */
@@ -8,8 +10,32 @@ const COMPASS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-wes
 /** Where the wind blows to, as a compass point. */
 export const windName = (d: number): string => COMPASS[Math.round((((d % 72) + 72) % 72) / 9) % 8]!;
 
+/** The things on an island and island-wide effects, each once, in the order placed. */
+export const thingsOf = (t: Terrain): ThingKind[] => [
+  ...new Set<ThingKind>([
+    ...(t.props ?? []).map((p) => p.kind),
+    ...(t.tide ? (['tide'] as const) : []),
+    ...(t.jelly ? (['jelly'] as const) : []),
+  ]),
+];
+
+
+/**
+ * What's dangerous about this turn in particular, in a line (null: nothing new). The
+ * tide, trapdoors and dragons all act on turns 2 and 4.
+ */
+export const turnWarning = (t: Terrain, turn: number): string | null => {
+  if (turn % 2 !== 1) return null;
+  const has = (k: ThingKind) => (t.props ?? []).some((p) => p.kind === k);
+  if (t.tide) return 'Rising tide: the edge of the island sinks after this turn.';
+  if (has('dragon')) return 'The dragon breathes fire this turn. Keep out of the flames.';
+  if (has('trapdoor')) return 'The trapdoors are open this turn.';
+  return null;
+};
+
 export const twistOf = (t: Terrain & { shape?: string[] }): Twist | null => {
-  const parts: Twist[] = [];
+  // The island's things come first: they're what's new about it.
+  const parts: Twist[] = thingsOf(t).map((k) => ({ name: THING_INFO[k].name, rule: THING_INFO[k].line }));
   const rocks = (t.rocks?.length ?? 0) > 0;
   if (t.ice && rocks) parts.push({ name: 'Frozen boulders', rule: 'Ice: everything slides further, and bounces off boulders.' });
   else if (t.ice) parts.push({ name: 'Frozen', rule: 'Ice: everything slides further.' });

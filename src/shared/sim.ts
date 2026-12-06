@@ -1,4 +1,6 @@
 import { DIR, dirFor } from './dirs.ts';
+import { PROP_SPECS } from './props.ts';
+import type { Prop } from './props.ts';
 
 /*
  * Pushover's physics. One island, up to 7 slimes (you + 6 foes), simultaneous turns.
@@ -12,7 +14,9 @@ import { DIR, dirFor } from './dirs.ts';
  * everything bounces off; bumpers, which fling whoever hits them; fences along parts of
  * the coast, which bounce slimes back; ice, which has less friction so everything slides
  * further; wind, which bends every slide; and cracked grass ('%' in the shape), which
- * falls away at the end of a turn once a slime has slid off it.
+ * falls away at the end of a turn once a slime has slid off it. Islands can also hold
+ * things from props.ts (mud, logs, portals, a UFO...), and three island-wide
+ * effects: a rising tide, tremors and jelly.
  *
  * Deterministic by construction: fixed timestep, fixed iteration order, and only
  * + - * / and Math.sqrt (correctly rounded by IEEE 754, so identical in every engine).
@@ -78,6 +82,9 @@ export type Spot = { x: number; y: number };
  *
  * A foe with no kind is from an island posted before kinds existed: it follows its
  * stored list of moves, one per turn.
+ *
+ * On an island with `wits` (every island made since) the foes also mind the things
+ * on it: see wary().
  */
 export const FOE_KINDS = ['chaser', 'dodger', 'mirror', 'sleeper', 'bomb'] as const;
 export type FoeKind = (typeof FOE_KINDS)[number];
@@ -104,6 +111,12 @@ export type Terrain = {
   ice?: boolean;
   /** Wind: the direction (0-71) it blows. Everything that moves drifts with it. */
   wind?: number;
+  /** Things on the island (see props.ts). */
+  props?: Prop[];
+  /** Rising tide: the outer edge of the island sinks at the end of turns 2 and 4. */
+  tide?: boolean;
+  /** Jelly: slimes bounce off each other much harder. */
+  jelly?: boolean;
 };
 
 /** The bonus star: an extra goal for players who can already clear the island. */
@@ -119,6 +132,14 @@ export type Level = Terrain & {
   par: number;
   /** The island's bonus star, if it has one. */
   star?: StarGoal;
+  /** The push the feed card and the first-time hand show, worked out ahead (see show.ts). */
+  show?: Move;
+  /**
+   * 1: the foes mind the things on the island (see wary()). Islands posted before
+   * that have no `wits` and play exactly as they did, so their scores and replays
+   * still stand.
+   */
+  wits?: 1;
 };
 
 /** `spent`: a bomb that has already gone off. */
@@ -126,16 +147,57 @@ export type Body = { x: number; y: number; vx: number; vy: number; alive: boolea
 
 export type SimEvent =
   | { kind: 'hit'; a: number; b: number; x: number; y: number; force: number }
-  | { kind: 'bonk'; who: number; x: number; y: number; force: number; bumper?: boolean }
+  | { kind: 'bonk'; who: number; x: number; y: number; force: number; bumper?: boolean; /** Off a thing (by index). */ prop?: number }
   | { kind: 'fall'; who: number; x: number; y: number; vx: number; vy: number }
   | { kind: 'boom'; who: number; x: number; y: number }
-  | { kind: 'crumble'; cells: number[] };
+  | { kind: 'crumble'; cells: number[] }
+  /** The ground under a thing, boulder, bumper or fence went: it sank with it. `i` is its index in the level's list. */
+  | { kind: 'sink'; what: SinkWhat; i: number; x: number; y: number }
+  /** A tornado flung `who`. */
+  | { kind: 'fling'; prop: number; who: number };
 
 /**
- * `gone`: cracked cells (row * COLS + col) that have fallen away, in order.
+ * `gone`: cracked cells (row * COLS + col) that have fallen away, in order (and edge
+ * cells the tide took).
  * `trod`: cracked cells a slime has slid over that have not fallen yet.
+ * `turn`: turns finished so far. `broken`: things (by index) knocked down for good.
+ * `sunk`: what went down with the ground under it, as "prop:3", "rock:0", "bumper:1", "fence:2".
  */
-export type State = { bodies: Body[]; ticks: number; gone?: number[]; trod?: number[] };
+export type State = { bodies: Body[]; ticks: number; gone?: number[]; trod?: number[]; turn?: number; broken?: number[]; sunk?: string[] };
+
+/** The kinds of things that can sink with the ground (see State.sunk). */
+export type SinkWhat = 'prop' | 'rock' | 'bumper' | 'fence';
+
+/** Where a sunk thing is kept in a live terrain: far off the board, where nothing reaches it, so indices stay the same. */
+const SUNK_AT = -1e5;
+
+/** What a live terrain changes, kept per `sunk` list (a new list is made each time something sinks). */
+const liveCache = new WeakMap<string[], { level: Terrain; changes: Terrain }>();
+
+/**
+ * The island as it stands in `state`: what has sunk with the ground is left out. Things
+ * keep their places in the list (a sunk one is moved far off the board), so indices in
+ * events and in `broken` still match the level's.
+ */
+export const liveTerrain = <T extends Terrain>(level: T, state: { sunk?: string[] } | undefined): T => {
+  const sunk = state?.sunk;
+  if (!sunk || sunk.length === 0) return level;
+  const hit = liveCache.get(sunk);
+  if (hit && hit.level === level) return { ...level, ...hit.changes };
+  const has = new Set(sunk);
+  const keep = <V,>(what: SinkWhat) => (_: V, i: number) => !has.has(`${what}:${i}`);
+  const changes: Terrain = {
+    ...(level.props ? { props: level.props.map((p, i) => (has.has(`prop:${i}`) ? { ...p, x: SUNK_AT, y: SUNK_AT } : p)) } : {}),
+    ...(level.rocks ? { rocks: level.rocks.filter(keep('rock')) } : {}),
+    ...(level.bumpers ? { bumpers: level.bumpers.filter(keep('bumper')) } : {}),
+    ...(level.fences ? { fences: level.fences.filter(keep('fence')) } : {}),
+  };
+  liveCache.set(sunk, { level, changes });
+  return { ...level, ...changes };
+};
+
+/** Is this thing still on the island in `state`? */
+export const isSunk = (state: { sunk?: string[] } | undefined, what: SinkWhat, i: number): boolean => !!state?.sunk?.includes(`${what}:${i}`);
 
 export const STAY: Move = { d: 0, p: 0 };
 
@@ -160,6 +222,12 @@ const masks = new WeakMap<string[], Uint8Array>();
 export const groundMask = (shape: string[]): Uint8Array => {
   const hit = masks.get(shape);
   if (hit) return hit;
+  const mask = smoothMask(shape);
+  masks.set(shape, mask);
+  return mask;
+};
+
+const smoothMask = (shape: string[]): Uint8Array => {
   const W = BOARD_W;
   const H = BOARD_H;
   const cells = new Uint8Array(W * H);
@@ -191,7 +259,6 @@ export const groundMask = (shape: string[]): Uint8Array => {
       }
       if (sum >= need) mask[y * W + x] = 1;
     }
-  masks.set(shape, mask);
   return mask;
 };
 
@@ -200,14 +267,69 @@ const onMask = (mask: Uint8Array, x: number, y: number): boolean =>
 
 export const isGround = (shape: string[], x: number, y: number): boolean => onMask(groundMask(shape), x, y);
 
-/** The ground mask with fallen cracked cells cut out to their exact squares (for drawing). */
+const lives = new WeakMap<string[], Map<string, Uint8Array>>();
+const livesByList = new WeakMap<number[], { shape: string[]; mask: Uint8Array }>();
+
+/**
+ * The ground as it stands once cells have gone: each gone cell is sky to its exact
+ * square, and no scrap of the old rounded coast is left floating beside a bite the tide
+ * (or a crack at the coast) took. Slimes fall by this mask, and the renderer draws the same one.
+ */
 export const liveMask = (shape: string[], gone: number[]): Uint8Array => {
-  const mask = new Uint8Array(groundMask(shape));
-  for (const c of gone) {
-    const x0 = (c % COLS) * CELL;
-    const y0 = Math.floor(c / COLS) * CELL;
-    for (let y = y0; y < y0 + CELL; y++) mask.fill(0, y * BOARD_W + x0, y * BOARD_W + x0 + CELL);
+  if (!gone.length) return groundMask(shape);
+  const known = livesByList.get(gone);
+  if (known && known.shape === shape) return known.mask;
+  let byKey = lives.get(shape);
+  if (!byKey) lives.set(shape, (byKey = new Map()));
+  const key = [...gone].sort((a, b) => a - b).join(',');
+  let mask = byKey.get(key);
+  if (!mask) {
+    const out = new Set(gone);
+    const grass = (r: number, c: number) => isGrassChar(shape[r]?.[c]);
+    // Gone cells joined to the sky, through other gone cells.
+    const open = new Set<number>();
+    const queue: number[] = [];
+    for (const c of out) {
+      const r = Math.floor(c / COLS);
+      const k = c % COLS;
+      const sky = [[r - 1, k], [r + 1, k], [r, k - 1], [r, k + 1]].some(([rr, kk]) => rr! < 0 || kk! < 0 || rr! >= ROWS || kk! >= COLS || !grass(rr!, kk!));
+      if (sky) {
+        open.add(c);
+        queue.push(c);
+      }
+    }
+    while (queue.length) {
+      const c = queue.pop()!;
+      const r = Math.floor(c / COLS);
+      const k = c % COLS;
+      for (const n of [r > 0 ? c - COLS : -1, r < ROWS - 1 ? c + COLS : -1, k > 0 ? c - 1 : -1, k < COLS - 1 ? c + 1 : -1])
+        if (n >= 0 && out.has(n) && !open.has(n)) {
+          open.add(n);
+          queue.push(n);
+        }
+    }
+    // The island as it was, with every gone cell cut to its square: grass that is left
+    // keeps its edges exactly. The rounding the old coast spilled into the sky beside it
+    // stays only where the coast as it is now would round there too.
+    const cut = shape.map((row, r) => [...row].map((ch, k) => (open.has(r * COLS + k) ? '.' : ch)).join(''));
+    const now = smoothMask(cut);
+    // Plain grass only ever goes with the tide: round the new coast where it went, the
+    // way the island's own corners are rounded. Cracks keep their square edges, and an
+    // island the tide has not touched is cut exactly as it always was.
+    const tidal = [...open].some((c) => shape[Math.floor(c / COLS)]?.[c % COLS] === '#');
+    const round = tidal ? smoothMask(shape.map((row, r) => [...row].map((ch, k) => (ch === '#' && open.has(r * COLS + k) ? '.' : ch)).join(''))) : null;
+    mask = new Uint8Array(groundMask(shape));
+    for (let y = 0; y < BOARD_H; y++)
+      for (let x = 0; x < BOARD_W; x++) {
+        const i = y * BOARD_W + x;
+        if (!mask[i]) continue;
+        const c = Math.floor(y / CELL) * COLS + Math.floor(x / CELL);
+        if (out.has(c) || (round && ((!grass(Math.floor(y / CELL), Math.floor(x / CELL)) && !now[i]) || !round[i]))) mask[i] = 0;
+      }
+    if (byKey.size > 64) byKey.clear();
+    byKey.set(key, mask);
   }
+  livesByList.set(gone, { shape, mask });
   return mask;
 };
 
@@ -215,15 +337,11 @@ export const liveMask = (shape: string[], gone: number[]): Uint8Array => {
 export const cellAt = (x: number, y: number): number =>
   x >= 0 && y >= 0 && x < BOARD_W && y < BOARD_H ? Math.floor(y / CELL) * COLS + Math.floor(x / CELL) : -1;
 
-/**
- * Ground as it stands: the island, less any cracked cells that have fallen away. A
- * fallen cell is sky to its exact square (the renderer cuts the same square).
- */
-const onLive = (mask: Uint8Array, gone: number[] | undefined, x: number, y: number): boolean =>
-  onMask(mask, x, y) && !(gone && gone.length && gone.includes(cellAt(x, y)));
+/** Ground as it stands: the island, less the cells that have gone (see liveMask). */
+const onLive = (shape: string[], gone: number[] | undefined, x: number, y: number): boolean =>
+  onMask(gone?.length ? liveMask(shape, gone) : groundMask(shape), x, y);
 
-export const isLiveGround = (shape: string[], gone: number[] | undefined, x: number, y: number): boolean =>
-  onLive(groundMask(shape), gone, x, y);
+export const isLiveGround = onLive;
 
 const isCracked = (shape: string[], cell: number): boolean => cell >= 0 && shape[Math.floor(cell / COLS)]?.[cell % COLS] === '%';
 
@@ -237,6 +355,9 @@ export const cloneState = (s: State): State => ({
   ticks: s.ticks,
   ...(s.gone ? { gone: [...s.gone] } : {}),
   ...(s.trod ? { trod: [...s.trod] } : {}),
+  ...(s.turn ? { turn: s.turn } : {}),
+  ...(s.broken ? { broken: [...s.broken] } : {}),
+  ...(s.sunk ? { sunk: [...s.sunk] } : {}),
 });
 
 /** Stored moves of an island from before kinds (see Foe): body 0 is you. */
@@ -257,10 +378,11 @@ export const movesAt = (level: Level, state: State, turn: number, yours: Move): 
     if (!f.kind) return f.moves?.[turn] ?? STAY;
     if (f.kind === 'sleeper' || f.kind === 'bomb') return STAY;
     const gone = state.gone;
-    const ground = (x: number, y: number) => isLiveGround(level.shape, gone, x, y);
+    const ground = (x: number, y: number) => isLiveGround(level.shape, gone, x, y) && !doomed(level, x, y, state.turn ?? 0, false);
     const me = state.bodies[0];
     const b = state.bodies[i + 1];
     if (!b?.alive) return STAY;
+    if (level.wits) return wary(level, state, f, b, me, yours);
     // No foe ever takes itself off the island: each makes the strongest version of
     // its move that still lands it on the grass with room to spare, or stays put.
     // The whole slide has to stay on the grass even if nobody is in the way: you may
@@ -268,7 +390,7 @@ export const movesAt = (level: Level, state: State, turn: number, yours: Move): 
     // `margin` is how much grass it wants around where it stops.
     const careful = (d: number, most: number, margin = 6): Move | null => {
       for (let p = most; p >= 1; p--) {
-        const end = slideEnd(level, b, { d, p }, gone);
+        const end = slideEnd(level, b, { d, p }, gone, state);
         if (end && [[0, 0], [margin, 0], [-margin, 0], [0, margin], [0, -margin]].every(([dx, dy]) => ground(end.x + dx!, end.y + dy!))) return { d, p };
       }
       return null;
@@ -294,7 +416,7 @@ export const movesAt = (level: Level, state: State, turn: number, yours: Move): 
       let bestScore = room(b.x, b.y) * 3 + Math.min(90, Math.sqrt((b.x - me.x) ** 2 + (b.y - me.y) ** 2)) - 18;
       for (let d = 0; d < DIR.length; d += 6)
         for (const p of [2, 4]) {
-          const end = slideEnd(level, b, { d, p }, gone);
+          const end = slideEnd(level, b, { d, p }, gone, state);
           if (!end) continue;
           const space = room(end.x, end.y);
           if (space < 6) continue;
@@ -325,6 +447,129 @@ export const movesAt = (level: Level, state: State, turn: number, yours: Move): 
   }),
 ];
 
+/** How much nearer to you a chaser's push has to bring it to be worth making. */
+const HEADWAY = 4;
+/** A chaser with something in its way tries this far to each side of you (in aims of 5 degrees): up to a quarter turn. */
+const ROUND = [0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18];
+/** Every way a foe can leave a spot it can't stay on, nearest its first choice first. */
+const ANY_WAY = [0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18, 21, -21, 24, -24, 27, -27, 30, -30, 33, -33, 36];
+
+/** The widest ring of eight points round a spot that is all ground: how much room there is. */
+const roomAround = (ground: (x: number, y: number) => boolean, x: number, y: number): number => {
+  let r = 0;
+  for (const ring of [6, 12, 18, 24, 30]) {
+    for (let k = 0; k < 8; k++) {
+      const [ux, uy] = DIR[k * 9]!;
+      if (!ground(x + ux * ring, y + uy * ring)) return r;
+    }
+    r = ring;
+  }
+  return r;
+};
+
+/**
+ * A foe's move on an island where the foes mind the things on it (`wits`). As ever,
+ * none takes itself off the island, and each checks its own slide and nothing else.
+ * On top of that:
+ *   - none stops, or stays, where it would be out a turn later by its own doing: on
+ *     the edge the tide is about to take, on a trapdoor about to open, where flames
+ *     are about to come, under a storm cloud drifting in. One that is pushed there
+ *     is still out (or has one turn to get away, if it is the kind that moves);
+ *   - a chaser still charges straight at you when nothing is in the way. When
+ *     something is (a boulder, a log, a magnet's pull...) it goes round: it makes
+ *     the push that brings it nearest to you without sliding into anything;
+ *   - a dodger only slides where nothing is in its way.
+ * A mirror answers your move and nothing else, so it can still bump into things.
+ */
+const wary = (level: Level, state: State, f: Foe, b: Body, me: Body | undefined, yours: Move): Move => {
+  const gone = state.gone;
+  const now = state.turn ?? 0;
+  const ground = (x: number, y: number) => isLiveGround(level.shape, gone, x, y) && !doomed(level, x, y, now, false);
+  // What is left of the island when this turn ends: after turns 2 and 4 the tide takes the edge.
+  const left = level.tide && now % 2 === 1 ? [...(gone ?? []), ...edgeCells(level.shape, gone)] : gone;
+  /** A slime that stops here is still standing when the next turn starts. */
+  const lasts = (s: Spot) => isLiveGround(level.shape, left, s.x, s.y) && !doomed(level, s.x, s.y, now + 1, true);
+  /** Grass under it and `margin` to every side. */
+  const roomy = (s: Spot, margin: number) =>
+    [[0, 0], [margin, 0], [-margin, 0], [0, margin], [0, -margin]].every(([dx, dy]) => ground(s.x + dx!, s.y + dy!));
+  // Standing still is only an answer where it is safe to stand: not under a storm
+  // cloud (it strikes when the turn ends), nor on ground about to go.
+  const canStay = !doomed(level, b.x, b.y, now, true) && lasts(b);
+  const turned = (d: number, off: number) => (d + off + DIR.length) % DIR.length;
+
+  if (f.kind === 'mirror') {
+    if (yours.p <= 0) return STAY;
+    const d = turned(yours.d, DIR.length / 2);
+    for (let p = yours.p; p >= 1; p--) {
+      const s = scout(level, b, { d, p }, gone, state);
+      if (s && roomy(s.end, 6) && lasts(s.end)) return { d, p };
+    }
+    return STAY;
+  }
+  if (!me?.alive) return STAY;
+  const far = (s: Spot) => Math.sqrt((s.x - me.x) * (s.x - me.x) + (s.y - me.y) * (s.y - me.y));
+
+  if (f.kind === 'dodger') {
+    // Room counts for more than distance from you. Staying is an option, but a
+    // dodger is restless: it only sits still where moving would be clearly worse.
+    let best: Move = STAY;
+    let bestScore = canStay ? roomAround(ground, b.x, b.y) * 3 + Math.min(90, far(b)) - 18 : -Infinity;
+    for (let d = 0; d < DIR.length; d += 6)
+      for (const p of [2, 4]) {
+        const s = scout(level, b, { d, p }, gone, state);
+        if (!s || s.bumped || !lasts(s.end)) continue;
+        const space = roomAround(ground, s.end.x, s.end.y);
+        // With nowhere safe to stand, a tight spot will do.
+        if (space < 6 && canStay) continue;
+        const score = space * 3 + Math.min(90, far(s.end));
+        if (score > bestScore) {
+          bestScore = score;
+          best = { d, p };
+        }
+      }
+    return best;
+  }
+
+  // A chaser. It is bold: it will stop right at an edge.
+  const power = f.power ?? CHASE_POWER;
+  const at = dirFor(me.x - b.x, me.y - b.y);
+  const from = far(b);
+  const safe = (s: Scouted | null): s is Scouted => !!s && roomy(s.end, 2) && lasts(s.end);
+  // Straight at you, as hard as is safe: the charge, if nothing is in the way.
+  for (let p = power; p >= 1; p--) {
+    const s = scout(level, b, { d: at, p }, gone, state, me);
+    if (!safe(s)) continue;
+    if (!s.bumped && (s.reached || far(s.end) <= from - HEADWAY)) return { d: at, p };
+    break;
+  }
+  // Something is in the way: the push that brings it nearest to you without sliding
+  // into anything. Of two as good, the straighter and then the stronger.
+  let best: Move | null = null;
+  let nearest = from - HEADWAY;
+  for (const off of ROUND)
+    for (let p = power; p >= 1; p--) {
+      const d = turned(at, off);
+      const s = scout(level, b, { d, p }, gone, state, me);
+      if (!safe(s) || s.bumped) continue;
+      const dist = s.reached ? 0 : far(s.end);
+      if (dist < nearest) {
+        nearest = dist;
+        best = { d, p };
+      }
+    }
+  if (best) return best;
+  if (canStay) return STAY;
+  // Nowhere nearer to go, and where it stands is about to go: any safe way out, a clean one first.
+  for (const clean of [true, false])
+    for (const off of ANY_WAY)
+      for (let p = power; p >= 1; p--) {
+        const d = turned(at, off);
+        const s = scout(level, b, { d, p }, gone, state, me);
+        if (safe(s) && !(clean && s.bumped)) return { d, p };
+      }
+  return STAY;
+};
+
 export const launch = (state: State, moves: Move[]): void => {
   state.ticks = 0;
   state.bodies.forEach((b, i) => {
@@ -340,7 +585,7 @@ export const launch = (state: State, moves: Move[]): void => {
 export const isMoving = (state: State): boolean =>
   state.ticks < MAX_TICKS && state.bodies.some((b) => b.alive && (b.vx !== 0 || b.vy !== 0));
 
-const collide = (bodies: Body[], events: SimEvent[], bombs: boolean[]) => {
+const collide = (bodies: Body[], events: SimEvent[], bombs: boolean[], restitution = RESTITUTION) => {
   const min = RADIUS * 2;
   const booms: number[] = [];
   for (let i = 0; i < bodies.length; i++) {
@@ -372,7 +617,7 @@ const collide = (bodies: Body[], events: SimEvent[], bombs: boolean[]) => {
       if (vn <= 0) continue;
       // Body 0 is you, and a little heavier; i < j, so only a can be you.
       const ma = i === 0 ? YOU_MASS : 1;
-      const impulse = (vn * (1 + RESTITUTION)) / (1 / ma + 1);
+      const impulse = (vn * (1 + restitution)) / (1 / ma + 1);
       a.vx -= (impulse / ma) * nx;
       a.vy -= (impulse / ma) * ny;
       b.vx += impulse * nx;
@@ -404,9 +649,10 @@ const collide = (bodies: Body[], events: SimEvent[], bombs: boolean[]) => {
   }
 };
 
-/** Bounce one slime off any boulder, bumper or fence it has run into. */
-const bounceOffTerrain = (b: Body, who: number, t: Terrain, events: SimEvent[] | null) => {
+/** Bounce one slime off any boulder, bumper, fence or solid thing it has run into. */
+const bounceOffTerrain = (b: Body, who: number, t: Terrain, events: SimEvent[] | null, broken?: number[], turn = 0) => {
   bounceOffRocks(b, who, t.rocks, events);
+  if (t.props) bounceOffProps(b, who, t.props, events, broken, turn);
   if (t.bumpers)
     for (const k of t.bumpers) {
       const min = RADIUS + BUMPER_R;
@@ -485,6 +731,231 @@ const bounceOffRocks = (b: Body, who: number, rocks: Rock[] | undefined, events:
   }
 };
 
+/** Unit vector a thing points along. */
+const aim = (p: Prop): readonly [number, number] => DIR[(((p.d ?? 0) % DIR.length) + DIR.length) % DIR.length]!;
+
+/** Where a thing stands on a turn (0 = the first): things that move go a step every turn. */
+export const posAt = (p: Prop, turn: number): Spot => {
+  const move = PROP_SPECS[p.kind].move;
+  if (!move || turn <= 0) return p;
+  const [ux, uy] = aim(p);
+  return { x: p.x + ux * move * turn, y: p.y + uy * move * turn };
+};
+
+/**
+ * Spots a thing reaches besides its own, that must be on the grass for it to make
+ * sense: where a storm cloud or a tornado drifts to.
+ */
+export const reachOf = (p: Prop, turns: number): Spot[] =>
+  PROP_SPECS[p.kind].move ? Array.from({ length: turns - 1 }, (_, t) => posAt(p, t + 1)) : [];
+
+/** Knock a slime straight away from a point (the way `p` points, if right on it). */
+const kick = (b: Body, from: Spot, power: number, p: Prop) => {
+  const dx = b.x - from.x;
+  const dy = b.y - from.y;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  const [nx, ny] = d > 0 ? [dx / d, dy / d] : aim(p);
+  b.vx += nx * power;
+  b.vy += ny * power;
+};
+
+/** A hit hard enough to knock a bowling pin down. */
+const BREAK_MIN = 0.3;
+/** Jelly: how bouncy slimes are off each other. */
+const JELLY_RESTITUTION = 1.3;
+
+/** Bounce off a point of contact at (cx, cy), `min` from the slime's middle. Returns the speed it hit with, or 0. */
+const bounceAt = (b: Body, cx: number, cy: number, min: number, bounce: number, inside: boolean): { vn: number; nx: number; ny: number } | null => {
+  let dx = b.x - cx;
+  let dy = b.y - cy;
+  let d2 = dx * dx + dy * dy;
+  if (!inside && d2 >= min * min) return null;
+  if (d2 === 0) {
+    dx = 1;
+    dy = 0;
+    d2 = 1;
+  }
+  const dist = Math.sqrt(d2);
+  let nx = dx / dist;
+  let ny = dy / dist;
+  if (inside) {
+    nx = -nx;
+    ny = -ny;
+  }
+  b.x = cx + nx * min;
+  b.y = cy + ny * min;
+  const vn = b.vx * nx + b.vy * ny;
+  if (vn >= 0) return null;
+  b.vx -= (1 + bounce) * vn * nx;
+  b.vy -= (1 + bounce) * vn * ny;
+  return { vn: -vn, nx, ny };
+};
+
+/** Bounce one slime off any solid thing: round ones, square ones and logs. */
+const bounceOffProps = (b: Body, who: number, props: Prop[], events: SimEvent[] | null, broken?: number[], turn = 0) => {
+  props.forEach((p, i) => {
+    const spec = PROP_SPECS[p.kind];
+    if (spec.solid) {
+      if (broken?.includes(i)) return;
+      const { r, bounce, breaks, punch } = spec.solid;
+      const at = posAt(p, turn);
+      const hit = bounceAt(b, at.x, at.y, RADIUS + r, bounce, false);
+      if (!hit) return;
+      if (punch) {
+        const [ux, uy] = aim(p);
+        // Only from in front of the glove: it punches the way it points.
+        if (hit.nx * ux + hit.ny * uy > 0.3) {
+          b.vx += ux * punch;
+          b.vy += uy * punch;
+        }
+      }
+      if (breaks && hit.vn >= BREAK_MIN && broken) broken.push(i);
+      events?.push({ kind: 'bonk', who, x: at.x + hit.nx * r, y: at.y + hit.ny * r, force: hit.vn, prop: i });
+    } else if (spec.bar) {
+      // The bar lies the way it points.
+      const [ux, uy] = aim(p);
+      const { half, bounce } = spec.bar;
+      let u = (b.x - p.x) * ux + (b.y - p.y) * uy;
+      u = u < -half ? -half : u > half ? half : u;
+      const cx = p.x + ux * u;
+      const cy = p.y + uy * u;
+      const hit = bounceAt(b, cx, cy, RADIUS, bounce, false);
+      if (hit) events?.push({ kind: 'bonk', who, x: cx, y: cy, force: hit.vn, prop: i });
+    }
+  });
+};
+
+/**
+ * Whether ground at (x, y) is somewhere a thing acts on a slider: a pad, a fan or
+ * hydrant jet, a snail's trail. (Bumping into a thing shows up as a bonk instead.)
+ */
+export const feels = (props: Prop[] | undefined, x: number, y: number, turn: number): boolean =>
+  (props ?? []).some((spot) => {
+    const spec = PROP_SPECS[spot.kind];
+    const p = spec.move ? posAt(spot, turn) : spot;
+    const [ux, uy] = aim(spot);
+    if (spec.beam) {
+      const along = (x - p.x) * ux + (y - p.y) * uy;
+      const across = (x - p.x) * -uy + (y - p.y) * ux;
+      if (along > 0 && along < spec.beam.len && across < spec.beam.half && across > -spec.beam.half) return true;
+    }
+    if (spec.pad) {
+      const dx = x - p.x;
+      const dy = y - p.y;
+      if (dx * dx + dy * dy < spec.pad.r * spec.pad.r) return true;
+    }
+    return false;
+  });
+
+/**
+ * What the ground under a sliding slime does to it this tick: pads, fan beams and warp
+ * portals. Returns how much extra friction it meets.
+ */
+const stir = (b: Body, props: Prop[] | undefined, turn = 0): number => {
+  if (!props || (b.vx === 0 && b.vy === 0)) return 0;
+  let drag = 0;
+  for (let i = 0; i < props.length; i++) {
+    const spot = props[i]!;
+    const spec = PROP_SPECS[spot.kind];
+    const p: Prop = spec.move ? { ...spot, ...posAt(spot, turn) } : spot;
+    if (spec.beam) {
+      const [ux, uy] = aim(p);
+      const rx = b.x - p.x;
+      const ry = b.y - p.y;
+      const along = rx * ux + ry * uy;
+      const across = rx * -uy + ry * ux;
+      if (along > 0 && along < spec.beam.len && across < spec.beam.half && across > -spec.beam.half) {
+        b.vx += ux * spec.beam.push;
+        b.vy += uy * spec.beam.push;
+      }
+    }
+    const pad = spec.pad;
+    if (!pad) continue;
+    const dx = b.x - p.x;
+    const dy = b.y - p.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= pad.r * pad.r) continue;
+    if (pad.drag) drag += pad.drag;
+    if ((pad.pull || pad.spin) && d2 > 0) {
+      const dist = Math.sqrt(d2);
+      const nx = dx / dist;
+      const ny = dy / dist;
+      if (pad.pull) {
+        b.vx -= nx * pad.pull;
+        b.vy -= ny * pad.pull;
+      }
+      if (pad.spin) {
+        // Clockwise on screen (y points down): along (-ny, nx).
+        b.vx -= ny * pad.spin;
+        b.vy += nx * pad.spin;
+      }
+    }
+    const speed = pad.boost || pad.steer ? Math.sqrt(b.vx * b.vx + b.vy * b.vy) : 0;
+    if (pad.boost && speed > 0) {
+      b.vx += (b.vx / speed) * pad.boost;
+      b.vy += (b.vy / speed) * pad.boost;
+    }
+    if (pad.steer) {
+      // Keeps the speed it has now, a boost included.
+      const [ux, uy] = aim(p);
+      const now = pad.boost ? Math.sqrt(b.vx * b.vx + b.vy * b.vy) : speed;
+      b.vx = ux * now;
+      b.vy = uy * now;
+    }
+    if (pad.warp) {
+      const other = props.find((o, j) => j !== i && o.kind === p.kind && o.x !== SUNK_AT);
+      const speedNow = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+      if (other && speedNow > 0) {
+        // Out of the other portal, just clear of its mouth, still going the same way.
+        const out = pad.r + RADIUS + 2;
+        b.x = other.x + (b.vx / speedNow) * out;
+        b.y = other.y + (b.vy / speedNow) * out;
+        return drag;
+      }
+    }
+  }
+  return drag;
+};
+
+/** How far past a deadly outline a slime's middle can be and still be out: its body overlaps the outline by 2. */
+const DOOM_OVERLAP = RADIUS - 2;
+
+/**
+ * Ground a slime can't survive at (x, y): lava, the middle of a black hole, an
+ * open trapdoor, or (for a slime come to rest) under the UFO.
+ */
+
+export const doomed = (t: Terrain, x: number, y: number, turn: number, resting: boolean): boolean => {
+  if (!t.props) return false;
+  for (const spot of t.props) {
+    const doom = PROP_SPECS[spot.kind].doom;
+    if (!doom) continue;
+    if (doom.when === 'odd' && turn % 2 !== 1) continue;
+    if (doom.when === 'rest' && !resting) continue;
+    const p: Prop = PROP_SPECS[spot.kind].move ? { ...spot, ...posAt(spot, turn) } : spot;
+    let dx = x - p.x;
+    let dy = y - p.y;
+    if (doom.ahead) {
+      // Its line starts out in front of it (a dragon's flames).
+      const [ux, uy] = aim(p);
+      dx -= ux * doom.ahead;
+      dy -= uy * doom.ahead;
+    }
+    if (doom.bar) {
+      const [ux, uy] = aim(p);
+      let u = dx * ux + dy * uy;
+      u = u < -doom.bar ? -doom.bar : u > doom.bar ? doom.bar : u;
+      dx -= ux * u;
+      dy -= uy * u;
+    }
+    // Out once the slime's body is clearly over the outline drawn round it, not
+    // only when its middle is.
+    const reach = doom.r + DOOM_OVERLAP;
+    if (dx * dx + dy * dy < reach * reach) return true;
+  }
+  return false;
+};
+
 /** The wind's push this tick on something moving (nothing if there is no wind). */
 const blow = (b: Body, t: Terrain) => {
   if (t.wind === undefined || (b.vx === 0 && b.vy === 0)) return;
@@ -506,20 +977,27 @@ const slowDown = (b: Body, friction: number) => {
 };
 
 /** Advance one tick. Returns what happened (hits, bounces, falls) for effects and scoring. */
-export const step = (state: State, level: Terrain & { shape: string[]; foes?: Foe[] }): SimEvent[] => {
+export const step = (state: State, island: Terrain & { shape: string[]; foes?: Foe[] }): SimEvent[] => {
+  const level = liveTerrain(island, state);
   const events: SimEvent[] = [];
   const { bodies } = state;
-  const mask = groundMask(level.shape);
   const bombs = [false, ...(level.foes ?? []).map((f) => f.kind === 'bomb')];
+  const turn = state.turn ?? 0;
   for (let s = 0; s < SUBSTEPS; s++) {
     for (const b of bodies) {
       if (!b.alive) continue;
       b.x += b.vx / SUBSTEPS;
       b.y += b.vy / SUBSTEPS;
     }
-    collide(bodies, events, bombs);
+    collide(bodies, events, bombs, level.jelly ? JELLY_RESTITUTION : RESTITUTION);
     bodies.forEach((b, who) => {
-      if (b.alive) bounceOffTerrain(b, who, level, events);
+      if (!b.alive) return;
+      if (level.props) {
+        const before = state.broken?.length ?? 0;
+        const broken = [...(state.broken ?? [])];
+        bounceOffTerrain(b, who, level, events, broken, turn);
+        if (broken.length > before) state.broken = broken;
+      } else bounceOffTerrain(b, who, level, events);
     });
     bodies.forEach((b) => {
       // Cracked grass slid over: it falls away when the turn ends (see endTurn).
@@ -528,7 +1006,7 @@ export const step = (state: State, level: Terrain & { shape: string[]; foes?: Fo
       if (isCracked(level.shape, c) && !(state.trod ?? []).includes(c)) state.trod = [...(state.trod ?? []), c];
     });
     bodies.forEach((b, who) => {
-      if (b.alive && !onLive(mask, state.gone, b.x, b.y)) {
+      if (b.alive && (!onLive(level.shape, state.gone, b.x, b.y) || doomed(level, b.x, b.y, turn, false))) {
         b.alive = false;
         events.push({ kind: 'fall', who, x: b.x, y: b.y, vx: b.vx, vy: b.vy });
         b.vx = 0;
@@ -540,30 +1018,148 @@ export const step = (state: State, level: Terrain & { shape: string[]; foes?: Fo
   for (const b of bodies)
     if (b.alive) {
       blow(b, level);
-      slowDown(b, friction);
+      const drag = level.props ? stir(b, level.props, turn) : 0;
+      slowDown(b, drag < 0 ? 0 : drag > 0 ? friction + drag : friction);
     }
   state.ticks += 1;
   return events;
 };
 
+/** Grass cells at the edge of the island as it stands: next to sky, or to ground already gone. */
+const edgeCells = (shape: string[], gone: number[] | undefined): number[] => {
+  const live = (r: number, c: number) => r >= 0 && c >= 0 && r < ROWS && c < COLS && isGrassChar(shape[r]?.[c]) && !gone?.includes(r * COLS + c);
+  const out: number[] = [];
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++)
+      if (live(r, c) && !(live(r - 1, c) && live(r + 1, c) && live(r, c - 1) && live(r, c + 1))) out.push(r * COLS + c);
+  return out;
+};
+
 /**
- * When everything has stopped: cracked grass that a slime slid over falls away,
- * unless a slime is standing on it (then it goes once they leave). Anyone left
- * standing over sky falls. Call once per turn, after the last step.
+ * When everything has stopped: the UFO and storm clouds take anyone resting under
+ * them, cracked grass that a slime slid over falls away (unless a slime is
+ * standing on it: then it goes once they leave), and after turns 2 and 4 the tide takes
+ * the edge of the island. Anyone left standing over sky falls. Call once per turn, after the last step.
  */
-export const endTurn = (state: State, level: Level): SimEvent[] => {
-  if (!state.trod?.length) return [];
-  const under = new Set(state.bodies.filter((b) => b.alive).map((b) => cellAt(b.x, b.y)));
-  const cells = state.trod.filter((c) => !under.has(c));
-  if (!cells.length) return [];
-  state.trod = state.trod.filter((c) => under.has(c));
-  state.gone = [...(state.gone ?? []), ...cells];
-  const events: SimEvent[] = [{ kind: 'crumble', cells }];
-  const mask = groundMask(level.shape);
-  state.bodies.forEach((b, who) => {
-    if (b.alive && !onLive(mask, state.gone, b.x, b.y)) {
-      b.alive = false;
-      events.push({ kind: 'fall', who, x: b.x, y: b.y, vx: 0, vy: 0 });
+export const endTurn = (state: State, island: Level): SimEvent[] => {
+  let level = liveTerrain(island, state);
+  const events: SimEvent[] = [];
+  const turn = state.turn ?? 0;
+  state.turn = turn + 1;
+  const fall = (b: Body, who: number) => {
+    b.alive = false;
+    events.push({ kind: 'fall', who, x: b.x, y: b.y, vx: 0, vy: 0 });
+  };
+  if (level.props) {
+    state.bodies.forEach((b, who) => {
+      if (b.alive && doomed(level, b.x, b.y, turn, true)) fall(b, who);
+    });
+  }
+  if (state.trod?.length) {
+    const under = new Set(state.bodies.filter((b) => b.alive).map((b) => cellAt(b.x, b.y)));
+    const cells = state.trod.filter((c) => !under.has(c));
+    if (cells.length) {
+      state.trod = state.trod.filter((c) => under.has(c));
+      state.gone = [...(state.gone ?? []), ...cells];
+      events.push({ kind: 'crumble', cells });
+    }
+  }
+  if (level.tide && turn % 2 === 1) {
+    const cells = edgeCells(level.shape, state.gone);
+    if (cells.length) {
+      state.gone = [...(state.gone ?? []), ...cells];
+      events.push({ kind: 'crumble', cells });
+      // What stood on the edge goes down with it.
+      events.push(...sinkWithTide(state, island, cells));
+      level = liveTerrain(island, state);
+    }
+  }
+  if (events.length)
+    state.bodies.forEach((b, who) => {
+      if (b.alive && (!onLive(level.shape, state.gone, b.x, b.y) || doomed(level, b.x, b.y, state.turn ?? 0, false))) fall(b, who);
+    });
+  return events;
+};
+
+/** How much of a round footprint (`reach` across from its middle) has ground under it: 0 to 1. */
+const footing = (shape: string[], gone: number[] | undefined, x: number, y: number, reach: number): number => {
+  let on = onLive(shape, gone, x, y) ? 1 : 0;
+  for (let k = 0; k < 8; k++) {
+    const a = (k * Math.PI) / 4;
+    if (onLive(shape, gone, x + Math.cos(a) * reach, y + Math.sin(a) * reach)) on++;
+  }
+  return on / 9;
+};
+
+/**
+ * The tide just took `taken` (cells): whatever stood there sinks with it. A thing goes
+ * when less than half of the ground under it is left and the tide took ground right by
+ * it. Things in the air stay.
+ */
+const sinkWithTide = (state: State, level: Level, taken: number[]): SimEvent[] => {
+  const out: SimEvent[] = [];
+  const turn = state.turn ?? 0;
+  const near = (x: number, y: number, reach: number) =>
+    taken.some((c) => {
+      const cx = (c % COLS) * CELL + CELL / 2;
+      const cy = Math.floor(c / COLS) * CELL + CELL / 2;
+      const d = reach + CELL;
+      return (cx - x) * (cx - x) + (cy - y) * (cy - y) <= d * d;
+    });
+  const sinks = (what: SinkWhat, i: number, x: number, y: number, reach: number) => {
+    if (isSunk(state, what, i) || footing(level.shape, state.gone, x, y, reach) >= 0.5 || !near(x, y, reach)) return;
+    state.sunk = [...(state.sunk ?? []), `${what}:${i}`];
+    out.push({ kind: 'sink', what, i, x, y });
+  };
+  (level.props ?? []).forEach((p, i) => {
+    const spec = PROP_SPECS[p.kind];
+    if (spec.flies) return;
+    const at = spec.move ? posAt(p, turn) : p;
+    sinks('prop', i, at.x, at.y, Math.min(spec.room, 8));
+  });
+  (level.rocks ?? []).forEach((r, i) => sinks('rock', i, r.x, r.y, r.r));
+  (level.bumpers ?? []).forEach((b, i) => sinks('bumper', i, b.x, b.y, BUMPER_R));
+  // A fence runs along the coast: it goes once no ground is left beside it, on either side.
+  (level.fences ?? []).forEach((f, i) => {
+    const mx = (f.x1 + f.x2) / 2;
+    const my = (f.y1 + f.y2) / 2;
+    if (isSunk(state, 'fence', i) || !near(mx, my, CELL)) return;
+    const len = Math.hypot(f.x2 - f.x1, f.y2 - f.y1) || 1;
+    const nx = ((f.y1 - f.y2) / len) * (CELL / 2);
+    const ny = ((f.x2 - f.x1) / len) * (CELL / 2);
+    const held = [0.2, 0.5, 0.8].some((t) => {
+      const x = f.x1 + (f.x2 - f.x1) * t;
+      const y = f.y1 + (f.y2 - f.y1) * t;
+      return onLive(level.shape, state.gone, x + nx, y + ny) || onLive(level.shape, state.gone, x - nx, y - ny);
+    });
+    if (held) return;
+    state.sunk = [...(state.sunk ?? []), `fence:${i}`];
+    out.push({ kind: 'sink', what: 'fence', i, x: mx, y: my });
+  });
+  return out;
+};
+
+/**
+ * Start a turn: everyone's push, then the things that act the moment you push:
+ * tornadoes fling whoever they have landed on. Use this, not launch, for a real turn.
+ */
+export const beginTurn = (state: State, island: Terrain, moves: Move[]): SimEvent[] => {
+  const level = liveTerrain(island, state);
+  launch(state, moves);
+  const events: SimEvent[] = [];
+  if (!level.props) return events;
+  const turn = state.turn ?? 0;
+  const { bodies } = state;
+  const within = (at: Spot, r: number) =>
+    bodies.flatMap((b, who) => (b.alive && (b.x - at.x) * (b.x - at.x) + (b.y - at.y) * (b.y - at.y) < r * r ? [who] : []));
+  level.props.forEach((p, prop) => {
+    const spec = PROP_SPECS[p.kind];
+    if (spec.fling) {
+      const at = posAt(p, turn);
+      for (const who of within(at, spec.fling.r)) {
+        kick(bodies[who]!, at, spec.fling.kick, p);
+        events.push({ kind: 'fling', prop, who });
+      }
     }
   });
   return events;
@@ -571,8 +1167,7 @@ export const endTurn = (state: State, level: Level): SimEvent[] => {
 
 /** Play one whole turn to rest. */
 export const playTurn = (state: State, level: Level, turn: number, yours: Move): SimEvent[] => {
-  launch(state, movesAt(level, state, turn, yours));
-  const events: SimEvent[] = [];
+  const events: SimEvent[] = beginTurn(state, level, movesAt(level, state, turn, yours));
   while (isMoving(state)) events.push(...step(state, level));
   for (const b of state.bodies) {
     b.vx = 0;
@@ -618,12 +1213,22 @@ export const runLevel = (level: Level, moves: Move[]): RunResult => {
   return { score: o, outs: o, fell, turnsPlayed, complete, ...(level.star ? { star } : {}) };
 };
 
+/** Which foes a run pushed off, by foe index (replayed the same way as runLevel). */
+export const foesOff = (level: Level, moves: Move[]): number[] => {
+  const state = createState(level);
+  for (let t = 0; t < level.turns && t < moves.length; t++) {
+    playTurn(state, level, t, moves[t]!);
+    if (youFell(state) || outs(state) === level.foes.length) break;
+  }
+  return level.foes.map((_, i) => i).filter((i) => !state.bodies[i + 1]?.alive);
+};
+
 /**
  * The path a slime takes if no other slime gets in its way: straight, except that it
  * still bounces off boulders. Returns the corner points, from where it starts to where
  * it stops. This is what an arrow draws, using the same steps as the real simulation.
  */
-export const lonePath = (terrain: Terrain, from: Spot, m: Move): Spot[] => {
+export const lonePath = (terrain: Terrain, from: Spot, m: Move, turn = 0): Spot[] => {
   const path: Spot[] = [{ x: from.x, y: from.y }];
   if (m.p <= 0) return path;
   const s: State = { bodies: [{ x: from.x, y: from.y, vx: 0, vy: 0, alive: true }], ticks: 0 };
@@ -636,15 +1241,18 @@ export const lonePath = (terrain: Terrain, from: Spot, m: Move): Spot[] => {
     for (let k = 0; k < SUBSTEPS; k++) {
       b.x += b.vx / SUBSTEPS;
       b.y += b.vy / SUBSTEPS;
-      bounceOffTerrain(b, 0, terrain, bonks);
+      bounceOffTerrain(b, 0, terrain, bonks, [], turn);
       if (bonks.length) {
         path.push({ x: b.x, y: b.y });
         bonks.length = 0;
       }
     }
     blow(b, terrain);
-    slowDown(b, friction);
+    const drag = terrain.props ? stir(b, terrain.props, turn) : 0;
+    slowDown(b, drag < 0 ? 0 : drag > 0 ? friction + drag : friction);
     s.ticks++;
+    // Things on the ground bend the path too.
+    if (terrain.props && terrain.wind === undefined && ++tick % 4 === 0) path.push({ x: b.x, y: b.y });
     // In wind the path bends: a corner every few ticks draws the curve.
     if (terrain.wind !== undefined && ++tick % 4 === 0) path.push({ x: b.x, y: b.y });
   }
@@ -664,9 +1272,24 @@ export const landing = (from: Spot, m: Move, terrain: Terrain = {}): Spot => {
  * steps as the real thing and checks the ground at each one, so a slide judged safe
  * here cannot fall when it is played.
  */
-export const slideEnd = (level: Level, from: Spot, m: Move, gone?: number[]): Spot | null => {
-  if (m.p <= 0) return { x: from.x, y: from.y };
-  const mask = groundMask(level.shape);
+export const slideEnd = (level: Level, from: Spot, m: Move, gone?: number[], at?: State): Spot | null =>
+  scout(level, from, m, gone, at)?.end ?? null;
+
+/** A slide that comes this close to where a slime stands has run into it. */
+const TOUCH = RADIUS * 2 - 1;
+
+/**
+ * `bumped`: it slid into something solid (a boulder, a bumper, a fence, a thing).
+ * `reached`: it ran into the slime standing at `to` before anything else.
+ */
+type Scouted = { end: Spot; bumped: boolean; reached: boolean };
+
+/** slideEnd, and what the slide met on its way. Once it has run into the slime at `to`, later bumps don't count. */
+const scout = (island: Level, from: Spot, m: Move, gone?: number[], at?: State, to?: Spot): Scouted | null => {
+  const level = liveTerrain(island, at);
+  if (m.p <= 0) return { end: { x: from.x, y: from.y }, bumped: false, reached: false };
+  let bumped = false;
+  let reached = false;
   const s: State = { bodies: [{ x: from.x, y: from.y, vx: 0, vy: 0, alive: true }], ticks: 0 };
   launch(s, [m]);
   const b = s.bodies[0]!;
@@ -676,14 +1299,21 @@ export const slideEnd = (level: Level, from: Spot, m: Move, gone?: number[]): Sp
     for (let k = 0; k < SUBSTEPS; k++) {
       b.x += b.vx / SUBSTEPS;
       b.y += b.vy / SUBSTEPS;
-      bounceOffTerrain(b, 0, level, bonks);
-      if (!onLive(mask, gone, b.x, b.y)) return null;
+      bounceOffTerrain(b, 0, level, bonks, at?.broken ? [...at.broken] : [], at?.turn ?? 0);
+      if (!onLive(level.shape, gone, b.x, b.y) || doomed(level, b.x, b.y, at?.turn ?? 0, false)) return null;
+      if (bonks.length) {
+        if (!reached) bumped = true;
+        bonks.length = 0;
+      }
+      else if (to && !reached && (b.x - to.x) * (b.x - to.x) + (b.y - to.y) * (b.y - to.y) < TOUCH * TOUCH) reached = true;
     }
     blow(b, level);
-    slowDown(b, friction);
+    const drag = level.props ? stir(b, level.props, at?.turn ?? 0) : 0;
+    slowDown(b, drag < 0 ? 0 : drag > 0 ? friction + drag : friction);
     s.ticks++;
   }
-  return { x: b.x, y: b.y };
+  if (doomed(level, b.x, b.y, at?.turn ?? 0, true)) return null;
+  return { end: { x: b.x, y: b.y }, bumped, reached };
 };
 
 /** How far each power carries a lone slime on open ground (index = power). */

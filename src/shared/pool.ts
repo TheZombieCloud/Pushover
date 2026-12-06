@@ -19,9 +19,10 @@ const DAY_MS = 86_400_000;
 /** 0 = Monday … 6 = Sunday, for a YYYY-MM-DD day id (UTC). */
 export const tierOf = (dayId: string): number => (new Date(`${dayId}T00:00:00Z`).getUTCDay() + 6) % 7;
 
-export const dailyPoolLevel = (dayId: string): PoolLevel => {
+/** The day's island; `skip` moves that many islands on in its tier (a mod re-rolled the day). */
+export const dailyPoolLevel = (dayId: string, skip = 0): PoolLevel => {
   const tier = POOL[tierOf(dayId)]!;
-  const week = Math.floor(Date.parse(`${dayId}T00:00:00Z`) / DAY_MS / 7);
+  const week = Math.floor(Date.parse(`${dayId}T00:00:00Z`) / DAY_MS / 7) + skip;
   return tier[((week % tier.length) + tier.length) % tier.length]!;
 };
 
@@ -47,5 +48,10 @@ export const playable = (l: PoolLevel): Level => ({
   ...(l.fences ? { fences: l.fences } : {}),
   ...(l.ice ? { ice: true } : {}),
   ...(l.wind !== undefined ? { wind: l.wind } : {}),
+  ...(l.props ? { props: l.props } : {}),
+  ...(l.tide ? { tide: true } : {}),
+  ...(l.jelly ? { jelly: true } : {}),
   ...(l.star ? { star: l.star } : {}),
+  ...(l.show ? { show: l.show } : {}),
+  ...(l.wits ? { wits: l.wits } : {}),
 });

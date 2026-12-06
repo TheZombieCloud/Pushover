@@ -336,6 +336,67 @@ const SCENARIOS = [
     },
   },
   {
+    name: 'points',
+    title: 'Points: a soft clear, then a hard one',
+    note: 'The same Tuesday island cleared twice. Soft pushes: small grey numbers. Full-power hits: big gold numbers, a starburst and a harder shake. Then the results breakdown and the rival line.',
+    url: 'game.html?s=fresh&day=Tue',
+    run: async (a) => {
+      const SOFT = [{ d: 12, p: 3 }, { d: 66, p: 2 }, { d: 6, p: 2 }, { d: 58, p: 1 }];
+      const HARD = [{ d: 16, p: 6 }, { d: 66, p: 6 }, { d: 2, p: 6 }];
+      await a.page.goto(`${base}/game.html?s=fresh&day=Tue&auto=${encodeURIComponent(JSON.stringify(SOFT))}`);
+      await a.wait(900);
+      await a.tap(a.button(/^Play$/), 600);
+      await a.page.waitForFunction(() => document.querySelectorAll('.foes img').length > 0);
+      await a.wait(9000);
+      await a.still('Soft knock-off');
+      await untilResults(a);
+      await a.wait(900);
+      await a.still('Results after a soft clear');
+      // The same island again, hit hard: the run reloads with the hard line scripted.
+      await a.page.goto(`${base}/game.html?s=fresh&day=Tue&auto=${encodeURIComponent(JSON.stringify(HARD))}`);
+      await a.wait(900);
+      await a.tap(a.button(/^Play$/), 600);
+      await a.wait(5750);
+      await a.still('Slam');
+      await untilResults(a);
+      await a.wait(900);
+      await a.still('Results after a hard clear');
+    },
+  },
+  {
+    name: 'points-board',
+    title: 'Points on the leaderboard',
+    note: 'A new island after a soft clear, then an island from before points where one old best run could not be replayed (shown the old way).',
+    url: 'game.html?s=fresh&day=Tue',
+    run: async (a) => {
+      const SOFT = [{ d: 12, p: 3 }, { d: 66, p: 2 }, { d: 6, p: 2 }, { d: 58, p: 1 }];
+      await a.page.goto(`${base}/game.html?s=fresh&day=Tue&auto=${encodeURIComponent(JSON.stringify(SOFT))}`);
+      await a.wait(900);
+      await a.tap(a.button(/^Play$/), 600);
+      await untilResults(a);
+      await a.wait(900);
+      await a.tap(a.button(/^Leaders$/), 1500);
+      await a.still('Leaderboard, new island');
+      await a.page.goto(`${base}/game.html?s=played&day=Thu&lbold=1`);
+      await a.wait(1500);
+      await a.tap(a.button(/^Leaders$/), 1500);
+      await a.still('Leaderboard, island from before points');
+    },
+  },
+  {
+    name: 'points-hazard',
+    title: 'Points: knocked under a UFO',
+    note: 'A slime hit hard into the middle and taken by the UFO when it stops scores for how hard it was hit, not a flat 100.',
+    url: 'game.html?s=fresh&thing=ufo',
+    run: async (a) => {
+      await withAuto(a, 'game.html?s=fresh&thing=ufo', (sol) => sol);
+      await a.tap(a.button(/^Play$/), 600);
+      await untilResults(a);
+      await a.wait(900);
+      await a.still('Results');
+    },
+  },
+  {
     name: 'boulders',
     title: 'Boulders (Wednesday)',
     note: 'Slimes bounce off the boulders, and arrows bend to show it.',

@@ -13,6 +13,7 @@ import type {
   IslandsResponse,
   LeaderboardResponse,
   LeaderboardRow,
+  MakerStats,
   MakeResponse,
   ReplayResponse,
   RunResponse,
@@ -20,19 +21,23 @@ import type {
   Standing,
 } from '../shared/api';
 import type { Level, Move, RunResult } from '../shared/sim';
-import { STAR_GOALS } from '../shared/sim';
+import { STAR_GOALS, isValidMove } from '../shared/sim';
+import { hitOf, knocksOf, totalOf } from '../shared/points';
+import type { Knock } from '../shared/points';
 import { twistOf } from '../shared/twist';
 import { checkLevel } from '../shared/validate';
-import { call } from './api';
+import { call, errorText } from './api';
 import { Build } from './build';
 import { draftLevel, starter } from './draft';
 import type { Draft } from './draft';
 import { appReady, interact, journeyEnded, journeyHeaders, startJourney } from './journey';
 import { Play } from './play';
+import { Crowned, Place, Shine, StarTitle } from './podium';
 import { sfx, unlockAudio } from './sound';
 import { fmtCountdown, msToNextIsland, useNow } from './time';
+import { Avatar } from './avatar';
 import { foePip, icon, iconSize } from './uiart';
-import { dayName, scoreLine } from './words';
+import { dayName, placeClass, scoreLine } from './words';
 
 /*
  * title   the island with its title card
@@ -57,52 +62,133 @@ const Pips = ({ total, out }: { total: number; out: number }) => (
   </div>
 );
 
-const FirstTries = ({ counts, mine, foes }: { counts: number[]; mine: number; foes: number }) => {
-  const max = Math.max(1, ...counts);
+/** The demo's ?auto= moves, played for the recorder. Anything else is ignored. */
+const parseAuto = (raw: string | null): Move[] | null => {
+  if (!raw) return null;
+  try {
+    const moves: unknown = JSON.parse(raw);
+    return Array.isArray(moves) && moves.every(isValidMove) ? moves : null;
+  } catch {
+    return null;
+  }
+};
+
+const TIP_KEY = 'pushover:points-tip';
+/** Has this browser seen the one-time line under a player's first points? */
+const tipSeen = (): boolean => {
+  try {
+    return !!window.localStorage.getItem(TIP_KEY);
+  } catch {
+    return true;
+  }
+};
+
+/**
+ * What a run's knock-offs were worth: each slime with its points, the hardest hit marked,
+ * the total, and the player one place above with theirs.
+ */
+const Points = ({ knocks, rival }: { knocks: Knock[]; rival: LeaderboardRow | null }) => {
+  const [tip] = useState(() => !tipSeen());
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TIP_KEY, '1');
+    } catch {
+      // Private mode: the tip shows again next time, which is fine.
+    }
+  }, []);
+  const total = totalOf(knocks);
+  const hardest = knocks.reduce((best, k, i) => (k.points > (knocks[best]?.points ?? -1) ? i : best), 0);
   return (
-    <div className="dist" aria-label="First-try scores of everyone who played">
-      <p className="dist-title">Everyone’s first try</p>
-      {Array.from({ length: foes + 1 }, (_, s) => {
-        const n = counts[s] ?? 0;
-        return (
-          <div key={s} className={`dist-row ${s === mine ? 'me' : ''}`}>
-            <span className="dist-k">{s}</span>
-            <span className="dist-bar" style={{ width: `${Math.max(12, (n / max) * 88)}%` }}>
-              {n > 0 ? n.toLocaleString() : ''}
-            </span>
-          </div>
-        );
-      })}
+    <div className="points">
+      <ul className="knocks">
+        {knocks.map((k, i) => (
+          <li key={i} className={hitOf(k.points)}>
+            <img className="px" src={foePip(k.foe, true)} alt="" />
+            <b>+{k.points}</b>
+            {knocks.length > 1 && i === hardest && <em>Hardest hit</em>}
+          </li>
+        ))}
+      </ul>
+      <p className="points-total">
+        <b>{total.toLocaleString()}</b> points
+      </p>
+      {tip && <p className="center-text points-tip">Harder hits score more.</p>}
+      {rival?.points !== undefined && (
+        <p className="points-rival">
+          {total > rival.points ? (
+            <>
+              You beat u/{rival.username}’s <b>{rival.points.toLocaleString()}</b>
+            </>
+          ) : (
+            <>
+              u/{rival.username} has <b>{rival.points.toLocaleString()}</b> · you {total.toLocaleString()}
+            </>
+          )}
+        </p>
+      )}
     </div>
   );
 };
 
-/** Their own avatar, else one of the game's slimes (always the same one for a given name). */
-const Avatar = ({ name, url }: { name: string; url: string | null }) => {
-  const [broken, setBroken] = useState(false);
-  const slime = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-  return url && !broken ? (
-    <img className="lb-av snoo" src={url} alt="" onError={() => setBroken(true)} />
-  ) : (
-    <img className="lb-av pip" src={foePip(slime, false)} alt="" />
+/** One player on an island's board: place, avatar, name and title, points and pips. */
+const BoardRow = ({ r, foes, me }: { r: LeaderboardRow; foes: number; me: boolean }) => (
+  <li className={`${placeClass(r.rank)} ${me ? 'me' : ''}`}>
+    <Shine rank={r.rank} />
+    <Place rank={r.rank} />
+    <Crowned rank={r.rank}>
+      <Avatar name={r.username} url={r.avatar} />
+    </Crowned>
+    <span className="hall-who">
+      <span className="lb-name">u/{r.username}</span>
+      <StarTitle stars={r.stars} />
+    </span>
+    <span className="lb-end">
+      {/* No points: a best run from before points that couldn't be replayed. It ranks last among those who pushed off as many. */}
+      <span className="lb-points">{r.points === undefined ? '–' : r.points.toLocaleString()}</span>
+      <span className="lb-pips" aria-label={`${r.score} of ${foes} pushed off`}>
+        {Array.from({ length: foes }, (_, i) => (
+          <img key={i} className="px" src={foePip(i, i < r.score)} alt="" />
+        ))}
+      </span>
+    </span>
+  </li>
+);
+
+/** The top of this island's board, right on the results: the first three, and you if you're further down. */
+const TopOfBoard = ({ foes, onAll }: { foes: number; onAll: () => void }) => {
+  const [data, setData] = useState<LeaderboardResponse | null>(null);
+  useEffect(() => {
+    call<LeaderboardResponse>('leaderboard').then(setData, () => setData(null));
+  }, []);
+  if (!data || data.rows.length === 0) return null;
+  const you = data.you;
+  const top = data.rows.slice(0, 3);
+  const inTop = !!you && top.some((r) => r.username === you.username);
+  return (
+    <div className="top-board">
+      <p className="dist-title">Leaderboard</p>
+      <ol className="lb-list lb-mini">
+        {top.map((r) => (
+          <BoardRow key={`${r.rank}-${r.username}`} r={r} foes={foes} me={r.username === you?.username} />
+        ))}
+        {you && !inTop && <BoardRow r={you} foes={foes} me />}
+      </ol>
+      {data.rows.length > 3 && (
+        <button className="link-btn" onClick={onAll}>
+          See everyone
+        </button>
+      )}
+    </div>
   );
 };
 
-const Leaderboard = ({ onClose }: { onClose: () => void }) => {
+const Leaderboard = ({ foes, onClose }: { foes: number; onClose: () => void }) => {
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   useEffect(() => {
     call<LeaderboardResponse>('leaderboard').then(setData, () => setData({ rows: [], you: null }));
   }, []);
   const [cw, ch] = iconSize('close');
-  const row = (r: LeaderboardRow, me = false) => (
-    <li key={`${r.rank}-${r.username}`} className={me ? 'me' : ''}>
-      <span className="lb-rank">{r.rank}</span>
-      <Avatar name={r.username} url={r.avatar} />
-      <span className="lb-name">u/{r.username}</span>
-      <span className="lb-score">{r.score}</span>
-      <span className="lb-runs">{r.bestAt === 1 ? '1st try' : `try ${r.bestAt}`}</span>
-    </li>
-  );
+  const row = (r: LeaderboardRow, me = false) => <BoardRow key={`${r.rank}-${r.username}`} r={r} foes={foes} me={me} />;
   return (
     <div className="nine panel sheet">
       <div className="sheet-head">
@@ -121,7 +207,7 @@ const Leaderboard = ({ onClose }: { onClose: () => void }) => {
           {data.you && !data.rows.some((r) => r.username === data.you?.username) && row(data.you, true)}
         </ol>
       )}
-      <p className="soft">Most slimes pushed off, then fewest tries to get there.</p>
+      <p className="soft">Most slimes pushed off, then most points: harder hits score more. Ties go to whoever got there first.</p>
     </div>
   );
 };
@@ -193,10 +279,19 @@ const Islands = ({ onBuild }: { onBuild: () => void }) => {
   );
 };
 
+/** On an island you made: how it's going. */
+const MakerLine = ({ stats }: { stats: MakerStats }) => (
+  <p className="center-text cameo">
+    Your island: {stats.players.toLocaleString()} played · {stats.clears.toLocaleString()} cleared
+    {stats.firstTryClears > 0 ? ` · ${stats.firstTryClears.toLocaleString()} on the first try` : ''}
+  </p>
+);
+
 const Results = ({
   init,
   standing,
   last,
+  knocks,
   streak,
   stars,
   onAgain,
@@ -206,6 +301,8 @@ const Results = ({
   init: InitResponse;
   standing: Standing;
   last: RunResult | null;
+  /** The last run's knock-offs and their points. */
+  knocks: Knock[] | null;
   streak: number;
   /** Bonus stars earned in all. */
   stars: number;
@@ -230,7 +327,7 @@ const Results = ({
       setShared(true);
       showToast({ text: 'Commented from your account', appearance: 'success' });
     } catch (e) {
-      showToast((e as Error).message);
+      showToast(errorText(e));
     }
   };
   const follow = async () => {
@@ -239,17 +336,18 @@ const Results = ({
       const r = await call<FollowResponse>('follow', {});
       if (r.subscribed) setFollowing(true);
     } catch (e) {
-      showToast((e as Error).message);
+      showToast(errorText(e));
     }
   };
 
-  if (board) return <Leaderboard onClose={() => setBoard(false)} />;
+  if (board) return <Leaderboard foes={foes} onClose={() => setBoard(false)} />;
 
   return (
     <div className="nine panel sheet">
       <p className="kicker">{last ? (shown.score === foes ? 'Clean sweep' : shown.fell ? 'You fell off' : 'Run over') : 'Your best so far'}</p>
       <h2 className="headline">{scoreLine(shown.score, foes)}</h2>
       <Pips total={foes} out={shown.score} />
+      {knocks && knocks.length > 0 && <Points knocks={knocks} rival={standing.rival} />}
       {puzzle.level.star && (
         <p className={`star-goal ${mine.star ? 'got' : ''}`}>
           <span className="star-icon" aria-hidden="true" />
@@ -295,6 +393,19 @@ const Results = ({
         )}
       </p>
 
+      {init.yesterday && (
+        <p className="center-text cameo">
+          Yesterday you were a slime on No. {init.yesterday.number}: {init.yesterday.knockedBy.toLocaleString()} of{' '}
+          {init.yesterday.players.toLocaleString()} {init.yesterday.players === 1 ? 'player' : 'players'} pushed you off.
+        </p>
+      )}
+      {init.maker && <MakerLine stats={init.maker} />}
+      {init.cameo && (
+        <p className="center-text cameo">
+          You’re one of the slimes on this island: {init.cameo.knockedBy.toLocaleString()} of {init.cameo.players.toLocaleString()}{' '}
+          {init.cameo.players === 1 ? 'player has' : 'players have'} pushed you off.
+        </p>
+      )}
       <button className={`nine btn big ${perfect ? 'wood-big' : 'gold'}`} onClick={onAgain}>
         {perfect ? 'Play again' : 'Try again'}
         {!perfect && <span className="sub">Go for all {foes}</span>}
@@ -324,8 +435,13 @@ const Results = ({
         {shared ? 'Score commented' : 'Comment my score'}
         {!shared && <span className="sub">from your account, in the scores thread</span>}
       </button>
-
-      <FirstTries counts={standing.firstTries} mine={mine.firstTry} foes={foes} />
+      <TopOfBoard
+        foes={foes}
+        onAll={() => {
+          interact('leaderboard');
+          setBoard(true);
+        }}
+      />
       <Dailies />
       <Islands onBuild={onBuild} />
 
@@ -335,14 +451,20 @@ const Results = ({
         </button>
       )}
       {puzzle.number > 0 && <p className="soft">Next island in {fmtCountdown(msToNextIsland(now))}</p>}
+      {init.hallUrl && (
+        <button className="link-btn" onClick={() => init.hallUrl && navigateTo(init.hallUrl)}>
+          Leaderboards, and tell us what you think
+        </button>
+      )}
     </div>
   );
 };
 
-const Title = ({ init, onStart }: { init: InitResponse; onStart: () => void }) => {
+const Title = ({ init, onStart, onBuild }: { init: InitResponse; onStart: () => void; onBuild: () => void }) => {
   const { puzzle, players, best } = init;
   const foes = puzzle.level.foes.length;
   const twist = twistOf(puzzle.level);
+  const named = (puzzle.names ?? []).filter((n): n is string => !!n);
   return (
     <>
       <div className="splash-top">
@@ -359,7 +481,17 @@ const Title = ({ init, onStart }: { init: InitResponse; onStart: () => void }) =
         <p className="goal">
           Push <b>{foes} slimes</b> off the island in <b>{puzzle.level.turns} turns</b>.
         </p>
-        {twist && <p className="twist">{twist.rule}</p>}
+        {/* What each thing does is taught on the island itself (labels the first time you meet it, and the ? button), so the title only names them, above. */}
+        {init.maker && <MakerLine stats={init.maker} />}
+        {init.cameo ? (
+          <p className="center-text cameo">You’re one of the slimes on this island.</p>
+        ) : (
+          named.length > 0 && (
+            <p className="center-text cameo">
+              Starring {named.map((n) => `u/${n}`).join(', ')}
+            </p>
+          )
+        )}
         {puzzle.level.star && (
           <p className="star-goal">
             <span className="star-icon" aria-hidden="true" />
@@ -367,13 +499,21 @@ const Title = ({ init, onStart }: { init: InitResponse; onStart: () => void }) =
           </p>
         )}
         <p className="soft">
-          Fall off yourself and your run ends there.
-          <br />
+          {init.newcomer && (
+            <>
+              Fall off yourself and your run ends there.
+              <br />
+            </>
+          )}
           {players > 0 ? `${players.toLocaleString()} played` : 'Be the first to play'}
           {best ? ` · best ${best.score}/${foes}` : ''}
         </p>
         <button className="nine btn gold big" onClick={onStart}>
           Play
+        </button>
+        {!init.username && <p className="soft center-text">Log in to Reddit to put your score on the leaderboard.</p>}
+        <button className="link-btn" onClick={onBuild}>
+          Or build an island of your own
         </button>
       </div>
     </>
@@ -438,6 +578,7 @@ export const App = () => {
   const [screen, setScreen] = useState<Screen>('title');
   const [standing, setStanding] = useState<Standing | null>(null);
   const [last, setLast] = useState<RunResult | null>(null);
+  const [knocks, setKnocks] = useState<Knock[] | null>(null);
   const [streak, setStreak] = useState(0);
   const [stars, setStars] = useState(0);
   const [runKey, setRunKey] = useState(0);
@@ -446,7 +587,10 @@ export const App = () => {
   const [made, setMade] = useState<Made | null>(null);
   const [posting, setPosting] = useState(false);
   const auto = new URLSearchParams(location.search).get('auto');
-  const autoplay: Move[] | null = auto ? (JSON.parse(auto) as Move[]) : null;
+  const autoplay = useMemo(() => parseAuto(auto), [auto]);
+  /** A finished run the server didn't take (it couldn't be reached): kept to send again. */
+  const [unsaved, setUnsaved] = useState<Move[] | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     call<InitResponse>('init').then(
@@ -475,24 +619,34 @@ export const App = () => {
 
   const foes = init?.puzzle.level.foes.length ?? 0;
 
+  /** Send a finished run to the server. If it can't be reached, keep the run to send again. */
+  const save = useCallback(async (moves: Move[]) => {
+    setSaving(true);
+    try {
+      const r = await call<RunResponse>('run', { moves }, journeyHeaders());
+      journeyEnded();
+      setStanding(r.standing);
+      setStreak(r.streak);
+      setStars(r.stars);
+      setUnsaved(null);
+    } catch (e) {
+      showToast(errorText(e));
+      setUnsaved(moves);
+    }
+    setSaving(false);
+  }, []);
+
   const onRunDone = useCallback(
     async (moves: Move[], result: RunResult) => {
       setLast(result);
-      try {
-        const r = await call<RunResponse>('run', { moves }, journeyHeaders());
-        journeyEnded();
-        setStanding(r.standing);
-        setStreak(r.streak);
-        setStars(r.stars);
-      } catch (e) {
-        showToast((e as Error).message);
-      }
+      if (init) setKnocks(knocksOf(init.puzzle.level, moves));
+      if (init?.username) await save(moves);
       window.setTimeout(() => {
         if (!result.fell) (result.score === foes ? sfx.sweep : sfx.done)();
         setScreen('results');
       }, 500);
     },
-    [foes]
+    [foes, init, save]
   );
 
   const onTurn = useCallback((moves: Move[]) => {
@@ -538,7 +692,9 @@ export const App = () => {
 
   const again = () => {
     interact('restart');
+    setUnsaved(null);
     setLast(null);
+    setKnocks(null);
     restart('play');
   };
 
@@ -552,7 +708,7 @@ export const App = () => {
       setReplay(r.moves);
       restart('watch');
     } catch (e) {
-      showToast((e as Error).message);
+      showToast(errorText(e));
     }
   };
 
@@ -572,7 +728,7 @@ export const App = () => {
     try {
       url = (await call<MakeResponse>('levels', { level: made.level, solution: made.solution })).url;
     } catch (e) {
-      showToast((e as Error).message);
+      showToast(errorText(e));
     }
     setPosting(false);
     if (!url) return;
@@ -615,6 +771,7 @@ export const App = () => {
         onDone={() => window.setTimeout(() => setScreen('results'), 900)}
         onClose={() => setScreen('results')}
         active
+        names={init.puzzle.names}
       />
     );
   }
@@ -627,26 +784,51 @@ export const App = () => {
       onTurn={onTurn}
       onEvent={onEvent}
       preview={init.newcomer && !pushed}
+      meeting={pushed ? [] : init.unmet}
       active={screen === 'play'}
+      names={init.puzzle.names}
       script={screen === 'play' ? autoplay : null}
     >
       {screen === 'title' && (
         <div className="overlay title">
-          <Title
-            init={init}
-            onStart={() => {
-              if (!init.username) {
-                showToast('Log in to play');
-                return;
-              }
-              setScreen('play');
-            }}
-          />
+          <Title init={init} onStart={() => setScreen('play')} onBuild={build} />
         </div>
       )}
-      {screen === 'results' && standing && (
+      {screen === 'results' && !init.username && last && (
         <div className="overlay">
-          <Results init={init} standing={standing} last={last} streak={streak} stars={stars} onAgain={again} onWatch={watch} onBuild={build} />
+          <div className="nine panel sheet">
+            <h2 className="headline">{last.fell ? 'You fell off' : scoreLine(last.score, foes)}</h2>
+            <Pips total={foes} out={last.score} />
+            {knocks && knocks.length > 0 && <p className="points-total center-text"><b>{totalOf(knocks).toLocaleString()}</b> points</p>}
+            <p className="center-text">Log in to Reddit to keep your score and get on the leaderboard.</p>
+            <button className="nine btn gold" onClick={again}>
+              Play again
+            </button>
+          </div>
+        </div>
+      )}
+      {screen === 'results' && unsaved && (
+        <div className="overlay">
+          <div className="nine panel sheet">
+            <h2 className="headline">Run not saved</h2>
+            <p>That run didn’t reach the leaderboard. It’s kept here, so you can try again in a moment.</p>
+            <button className="nine btn gold" disabled={saving} onClick={() => void save(unsaved)}>
+              {saving ? 'Saving…' : 'Try saving again'}
+            </button>
+            <button className="nine btn" onClick={again}>
+              Play again
+            </button>
+          </div>
+        </div>
+      )}
+      {screen === 'results' && !unsaved && standing && (
+        <div className="overlay">
+          <Results init={init} standing={standing} last={last} knocks={knocks} streak={streak} stars={stars} onAgain={again} onWatch={watch} onBuild={build} />
+        </div>
+      )}
+      {screen === 'results' && init.username && !unsaved && !standing && (
+        <div className="overlay title">
+          <Title init={init} onStart={() => setScreen('play')} onBuild={build} />
         </div>
       )}
     </Play>

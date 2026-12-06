@@ -1,5 +1,6 @@
 import { randomShape, rng } from '../shared/gen';
 import { CELL, COLS, FOE_KINDS, ROWS } from '../shared/sim';
+import type { Prop } from '../shared/props';
 import type { Fence, FoeKind, Level, Rock, Spot } from '../shared/sim';
 import { canStand, clearOf } from '../shared/validate';
 
@@ -17,12 +18,17 @@ export type Draft = {
   /** The wind's direction (one of WIND_STEPS), or null for none. */
   wind: number | null;
   turns: number;
+  /** Things on the grass (see shared/props.ts). */
+  props: Prop[];
+  /** The island-wide things. */
+  tide: boolean;
+  jelly: boolean;
 };
 
 const far = (a: Spot, b: Spot) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
 
 /** A fresh island to start from: a random outline with you and a few foes on it. */
-export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'wind' | 'turns'>): Draft => {
+export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'wind' | 'turns' | 'tide' | 'jelly'>): Draft => {
   const shape = randomShape(seed);
   const r = rng(seed + 7919);
   const cells: Spot[] = [];
@@ -39,7 +45,20 @@ export const starter = (seed: number, foes = 3, keep?: Pick<Draft, 'ice' | 'wind
   const you = placed[0] ?? { x: (COLS * CELL) / 2, y: (ROWS * CELL) / 2 };
   // One of each kind in turn, so a new maker meets them all.
   const cast = placed.slice(1).map((s, i) => ({ ...s, kind: FOE_KINDS[i % FOE_KINDS.length]! }));
-  return { shape, you, foes: cast, rocks: [], bumpers: [], fences: [], ice: keep?.ice ?? false, wind: keep?.wind ?? null, turns: keep?.turns ?? 3 };
+  return {
+    shape,
+    you,
+    foes: cast,
+    rocks: [],
+    bumpers: [],
+    fences: [],
+    props: [],
+    ice: keep?.ice ?? false,
+    wind: keep?.wind ?? null,
+    turns: keep?.turns ?? 3,
+    tide: keep?.tide ?? false,
+    jelly: keep?.jelly ?? false,
+  };
 };
 
 /** The draft as a playable level. */
@@ -54,4 +73,8 @@ export const draftLevel = (d: Draft, par = 0): Level => ({
   ...(d.fences.length ? { fences: d.fences } : {}),
   ...(d.ice ? { ice: true } : {}),
   ...(d.wind !== null ? { wind: d.wind } : {}),
+  ...(d.props.length ? { props: d.props } : {}),
+  ...(d.tide ? { tide: true } : {}),
+  ...(d.jelly ? { jelly: true } : {}),
+  wits: 1,
 });

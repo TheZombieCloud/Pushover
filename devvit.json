@@ -16,6 +16,13 @@
       },
       "_direct_launch": {
         "entry": "game.html"
+      },
+      "hall": {
+        "inline": true,
+        "entry": "hall.html"
+      },
+      "hallFull": {
+        "entry": "hall-full.html"
       }
     }
   },
@@ -79,6 +86,27 @@
         "location": "post",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/island-stats"
+      },
+      {
+        "label": "Pushover: post the leaderboards",
+        "description": "Post and pin the all-time leaderboards (players and every island), or go to the one already up",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/post-hall"
+      },
+      {
+        "label": "Pushover: rebuild the leaderboards",
+        "description": "Recompute the all-time totals from every island's records (run once after updating)",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/rebuild-hall"
+      },
+      {
+        "label": "Pushover: do players come back?",
+        "description": "How many players played more than one daily, and how many came back the next day",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/return-report"
       },
       {
         "label": "Pushover: delete my data",

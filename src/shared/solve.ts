@@ -56,7 +56,7 @@ const value = (s: State, edge: number[][]) => {
 };
 
 const keyOf = (s: State) =>
-  s.bodies.map((b) => (b.alive ? `${Math.round(b.x / 3)},${Math.round(b.y / 3)}${b.spent ? '!' : ''}` : 'x')).join('|') + (s.gone?.length ? `/${s.gone.length}` : '');
+  s.bodies.map((b) => (b.alive ? `${Math.round(b.x / 3)},${Math.round(b.y / 3)}${b.spent ? '!' : ''}` : 'x')).join('|') + (s.gone?.length ? `/${s.gone.length}` : '') + (s.broken?.length ? `!${s.broken.join(',')}` : '');
 
 export type Solution = { score: number; moves: Move[] };
 

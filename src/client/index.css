@@ -343,6 +343,40 @@ img.px {
   height: calc(14 * var(--u));
   margin-left: calc(-3 * var(--u));
 }
+/* The players this island's slimes stand for. */
+.roster {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: calc(1 * var(--u)) calc(4 * var(--u));
+  margin-top: calc(2 * var(--u));
+}
+.roster span {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1 * var(--u));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.roster img {
+  width: calc(8 * var(--u));
+  height: calc(7 * var(--u));
+}
+/* Down above the hint, when at the top it would cover a slime. */
+.roster.low {
+  margin: 0 0 calc(2 * var(--u));
+}
+/* Says what the names are: the players who are slimes here. */
+.roster .roster-lead {
+  opacity: 0.75;
+}
+.roster .off {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+.cameo {
+  text-align: center;
+}
 .hud-actions {
   display: flex;
   gap: calc(2 * var(--u));
@@ -488,6 +522,68 @@ img.px {
 .pips img {
   width: calc(16 * var(--u));
   height: calc(14 * var(--u));
+}
+/* A run's points: each slime pushed off with what it was worth, then the total. */
+.points {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(2 * var(--u));
+}
+.knocks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: calc(2 * var(--u)) calc(4 * var(--u));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.knocks li {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: var(--u);
+  color: var(--ink-soft);
+}
+.knocks img {
+  width: calc(10 * var(--u));
+  height: calc(8.75 * var(--u));
+}
+.knocks b {
+  font: 700 calc(8 * var(--u)) / 1 var(--label);
+}
+.knocks li.solid b {
+  color: var(--ink);
+}
+.knocks li.slam b {
+  font-size: calc(10 * var(--u));
+  color: var(--red);
+}
+.knocks em {
+  grid-column: 1 / -1;
+  justify-self: center;
+  font-style: normal;
+  font-size: calc(7 * var(--u));
+  text-transform: uppercase;
+  color: var(--red);
+}
+.points-total {
+  margin-top: var(--u);
+  text-align: center;
+  color: var(--ink-soft);
+}
+.points-total b {
+  font: 700 calc(14 * var(--u)) / 1 var(--label);
+  color: var(--ink);
+}
+.points-tip {
+  color: var(--ink-soft);
+}
+.points-rival {
+  text-align: center;
+  color: var(--ink);
 }
 .stats {
   display: grid;
@@ -667,10 +763,271 @@ img.px {
 .lb-score {
   font: 700 calc(8 * var(--u)) / 1 var(--label);
 }
+.lb-pips {
+  display: flex;
+  gap: calc(0.5 * var(--u));
+}
+.lb-pips img {
+  width: calc(8 * var(--u));
+  height: calc(7 * var(--u));
+}
+/* Points, with the slimes pushed off under them. */
+.lb-end {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(2 * var(--u));
+}
+.lb-points {
+  text-align: right;
+  font: 700 calc(8 * var(--u)) / 1 var(--label);
+}
 .lb-runs {
   color: var(--ink-soft);
   width: calc(28 * var(--u));
   text-align: right;
+}
+
+/* ---- leaderboard places: gold, silver, bronze, then the top ten ---- */
+.lb-list li {
+  position: relative;
+}
+.lb-list li.place {
+  color: var(--ink);
+  --hi: #fff3a8;
+  --mid: #ffcd3c;
+  --lo: #d4902a;
+  background: linear-gradient(var(--hi) 0 calc(2 * var(--u)), var(--mid) 0 calc(100% - 2 * var(--u)), var(--lo) 0);
+  box-shadow:
+    0 0 0 var(--u) var(--ink),
+    0 0 0 calc(2 * var(--u)) var(--lo);
+}
+.lb-list li.place-2 {
+  --hi: #ffffff;
+  --mid: #d3d7e6;
+  --lo: #8d93ad;
+}
+.lb-list li.place-3 {
+  --hi: #ffd9b0;
+  --mid: #e39a5f;
+  --lo: #9a5a2e;
+}
+/* First place glows, and leaves room above it for the crown. */
+.lb-list li.place-1 {
+  margin-top: calc(4 * var(--u));
+  animation: lb-glow 2.4s steps(6) infinite alternate;
+}
+@keyframes lb-glow {
+  from {
+    box-shadow:
+      0 0 0 var(--u) var(--ink),
+      0 0 0 calc(2 * var(--u)) var(--lo),
+      0 0 0 calc(2 * var(--u)) rgba(255, 205, 60, 0);
+  }
+  to {
+    box-shadow:
+      0 0 0 var(--u) var(--ink),
+      0 0 0 calc(2 * var(--u)) var(--lo),
+      0 0 calc(8 * var(--u)) calc(3 * var(--u)) rgba(255, 205, 60, 0.55);
+  }
+}
+.lb-list li.place-top {
+  box-shadow:
+    0 0 0 var(--u) var(--ink),
+    inset calc(2 * var(--u)) 0 0 var(--gold-lo);
+}
+.lb-list li.place-top .lb-rank {
+  color: var(--wood);
+}
+/* Your own row stays in sight while the list scrolls: stuck to the bottom (or top) of the sheet. */
+.lb-list li.me {
+  position: sticky;
+  /* Past the sheet's padding, so nothing shows beyond it. */
+  bottom: calc(-4 * var(--u));
+  top: calc(-3 * var(--u));
+  z-index: 2;
+}
+/* On the results, the top of the board is a short list in the page: nothing to stick to. */
+.lb-mini li.me {
+  position: relative;
+}
+.top-board {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+}
+.top-board .link-btn {
+  align-self: center;
+}
+.lb-list li.me:not(.place) {
+  box-shadow:
+    0 0 0 var(--u) var(--ink),
+    0 calc(2 * var(--u)) 0 var(--u) rgba(42, 22, 48, 0.35);
+}
+/* Your own row: gold when you're off the podium; on it, a dashed ring. */
+.lb-list li.place.me {
+  outline: var(--u) dashed var(--ink);
+  outline-offset: calc(-3 * var(--u));
+}
+/* The place number as a medal. */
+.lb-rank.medal {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(10 * var(--u));
+  height: calc(10 * var(--u));
+  margin-left: 0;
+  background: var(--mid);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 var(--u) var(--ink),
+    inset var(--u) var(--u) 0 var(--hi),
+    inset calc(-1 * var(--u)) calc(-1 * var(--u)) 0 var(--lo);
+}
+.lb-av-wrap {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+.lb-crown {
+  position: absolute;
+  left: 50%;
+  top: calc(-8 * var(--u));
+  width: calc(11 * var(--u));
+  height: calc(9 * var(--u));
+  translate: -50% 0;
+  animation: lb-bob 1.6s steps(1) infinite;
+}
+@keyframes lb-bob {
+  50% {
+    translate: -50% calc(-1 * var(--u));
+  }
+}
+/* A band of light sweeping across a podium row now and then. */
+.lb-shine {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.lb-shine::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 24%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.6) 45% 55%, transparent);
+  animation: lb-sweep 3.6s ease-in-out infinite;
+}
+.place-2 .lb-shine::after {
+  animation-duration: 5s;
+  animation-delay: 0.8s;
+}
+.place-3 .lb-shine::after {
+  animation-duration: 6s;
+  animation-delay: 1.6s;
+}
+@keyframes lb-sweep {
+  0% {
+    left: -40%;
+  }
+  45%,
+  100% {
+    left: 130%;
+  }
+}
+.lb-sparkles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.lb-sparkles img {
+  position: absolute;
+  width: calc(7 * var(--u));
+  height: calc(8 * var(--u));
+  opacity: 0;
+  animation: lb-twinkle 2.2s steps(1) infinite;
+}
+.lb-sparkles img:nth-child(1) {
+  left: 30%;
+  top: calc(-4 * var(--u));
+}
+.lb-sparkles img:nth-child(2) {
+  right: 18%;
+  bottom: calc(-4 * var(--u));
+  animation-delay: 0.55s;
+}
+.lb-sparkles img:nth-child(3) {
+  right: calc(-3 * var(--u));
+  top: calc(-3 * var(--u));
+  animation-delay: 1.1s;
+}
+.lb-sparkles img:nth-child(4) {
+  left: calc(-3 * var(--u));
+  bottom: calc(-3 * var(--u));
+  animation-delay: 1.65s;
+}
+@keyframes lb-twinkle {
+  0% {
+    opacity: 1;
+    scale: 0.6;
+  }
+  12% {
+    scale: 1;
+  }
+  24% {
+    scale: 0.6;
+  }
+  36%,
+  100% {
+    opacity: 0;
+  }
+}
+/* The title a player's stars earned, in their flair's colours. */
+.lb-title {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: calc(1 * var(--u));
+  padding: 0 calc(2 * var(--u));
+  font: calc(6 * var(--u)) / calc(8 * var(--u)) var(--label);
+  box-shadow: 0 0 0 var(--u) var(--ink);
+  position: relative;
+}
+.lb-title.dark {
+  color: var(--ink);
+}
+.lb-title.light {
+  color: var(--cream);
+}
+.lb-title.grand {
+  background-image: linear-gradient(100deg, transparent 40%, rgba(255, 255, 255, 0.45) 50%, transparent 60%);
+  background-size: 300% 100%;
+  animation: lb-glint 3s linear infinite;
+}
+@keyframes lb-glint {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lb-list li.place-1,
+  .lb-crown,
+  .lb-shine::after,
+  .lb-title.grand {
+    animation: none;
+  }
+  .lb-sparkles img {
+    animation: none;
+    opacity: 1;
+  }
 }
 
 .screen-msg {
@@ -697,10 +1054,20 @@ img.px {
   text-align: center;
 }
 
-/* Shown over the island while the first-turn preview plays. */
+/* Shown in the turn counter's place while the first-turn preview plays. */
+.turns {
+  position: relative;
+}
+.turns.previewing > :not(.preview-tag) {
+  visibility: hidden;
+}
 .preview-tag {
-  align-self: center;
-  margin-top: calc(3 * var(--u));
+  position: absolute;
+  left: var(--u);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  text-shadow: none;
   padding: calc(1 * var(--u)) calc(5 * var(--u));
   font: 700 calc(8 * var(--u)) / calc(10 * var(--u)) var(--label);
   text-transform: uppercase;
@@ -757,6 +1124,14 @@ img.px {
 }
 .play.wide .spacer {
   display: none;
+}
+/* The players' names go at the top of the side panel, beside the island and not over it. */
+.play.wide .roster {
+  position: absolute;
+  top: calc(4 * var(--u));
+  right: calc(6 * var(--u));
+  width: calc(144 * var(--u));
+  margin-top: 0;
 }
 .play.wide .controls {
   width: calc(144 * var(--u));
@@ -815,4 +1190,174 @@ html.card body {
 html.card .scene {
   touch-action: auto;
   pointer-events: none;
+}
+
+/* ---- the leaderboard post ---- */
+.overlay.hall {
+  justify-content: flex-start;
+  gap: calc(3 * var(--u));
+  padding-top: calc(6 * var(--u));
+}
+.overlay.hall .sheet {
+  flex: 1;
+}
+.hall-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(3 * var(--u));
+}
+.hall-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(2 * var(--u));
+}
+.hall-chip {
+  font: 400 calc(7 * var(--u)) / calc(9 * var(--u)) var(--label);
+  text-transform: uppercase;
+  padding: calc(2 * var(--u)) calc(4 * var(--u));
+  min-height: calc(14 * var(--u));
+  color: var(--ink);
+  background: var(--paper-lo);
+  box-shadow: 0 0 0 var(--u) var(--ink);
+  border: 0;
+  cursor: pointer;
+}
+.hall-chip.on {
+  background: var(--gold);
+  box-shadow:
+    0 0 0 var(--u) var(--ink),
+    inset 0 calc(-2 * var(--u)) 0 var(--gold-lo);
+}
+.hall-chip:focus-visible {
+  outline: var(--u) solid var(--ink);
+  outline-offset: var(--u);
+}
+.hall-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hall-more {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.85em;
+}
+.hall-val {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.1;
+}
+.hall-val b {
+  font: 700 calc(9 * var(--u)) / 1 var(--label);
+}
+.hall-val span {
+  color: var(--ink-soft);
+  font-size: 0.8em;
+}
+.hall-island {
+  align-items: center;
+  justify-content: flex-start;
+}
+.island-link.hall-island > .hall-who {
+  color: var(--ink);
+  white-space: normal;
+}
+/* A small picture of the island, drawn at full art size and shrunk to fit. */
+.thumb {
+  flex: none;
+  width: calc(46 * var(--u));
+  height: calc(40 * var(--u));
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+/* ---- the leaderboard's feed card ---- */
+.overlay.hall-card {
+  justify-content: center;
+  gap: calc(3 * var(--u));
+  padding: calc(4 * var(--u)) calc(5 * var(--u));
+}
+.overlay.hall-card > * {
+  width: 100%;
+  max-width: calc(184 * var(--u));
+}
+.overlay.hall-card .logo {
+  width: auto;
+}
+.hall-top {
+  color: var(--ink);
+}
+.hall-top li {
+  padding: 0;
+}
+.hall-row {
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+  width: 100%;
+  padding: calc(1 * var(--u)) calc(3 * var(--u));
+  color: inherit;
+  text-align: left;
+}
+.hall-all {
+  padding-block: calc(3 * var(--u));
+}
+/* A quiet text link at the foot of a sheet. */
+.link-btn {
+  align-self: center;
+  background: none;
+  border: 0;
+  padding: calc(2 * var(--u));
+  min-height: calc(14 * var(--u));
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: calc(1 * var(--u));
+  font: inherit;
+  cursor: pointer;
+}
+.link-btn:focus-visible {
+  outline: var(--u) solid var(--ink);
+}
+
+/* ---- the editor's Things picker: every thing in one grid, island-wide ones below ---- */
+.picker {
+  max-height: 100%;
+  overflow-y: auto;
+}
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: calc(2 * var(--u));
+}
+.pick-grid .tool {
+  min-height: calc(20 * var(--u));
+}
+.pick-grid img {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+}
+.pick-grid.wide {
+  grid-template-columns: repeat(2, 1fr);
+}
+.pick-grid.wide .opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--u);
+  padding: calc(2 * var(--u)) var(--u) calc(3 * var(--u));
+  font-size: 0.85em;
+  line-height: 1.1;
+}
+.pick-line {
+  min-height: calc(20 * var(--u));
+}
+.pick-grid .tool img,
+.pick-grid .opt img {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  max-height: none;
+  object-fit: contain;
 }

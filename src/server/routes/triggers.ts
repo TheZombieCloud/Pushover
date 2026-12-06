@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { OnPostDeleteRequest, TriggerResponse } from '@devvit/web/shared';
 import { forgetPost } from '../core/game';
+import { forgetHallPost } from '../core/hall';
 import { createDailyPost } from '../core/post';
 
 export const triggers = new Hono();
@@ -20,6 +21,7 @@ triggers.post('/on-post-delete', async (c) => {
   try {
     const event = await c.req.json<OnPostDeleteRequest>();
     await forgetPost(event.postId);
+    await forgetHallPost(event.postId);
     return c.json<TriggerResponse>({ status: 'success' });
   } catch (error) {
     console.error('post delete cleanup failed', error);

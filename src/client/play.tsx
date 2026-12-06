@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { DIR, DIRS, dirFor } from '../shared/dirs';
-import { BOARD_W, CELL, FOE_KINDS, MAX_POWER, STAR_GOALS, STAY, createState, endTurn, isGround, isMoving, landing, launch, movesAt, outs, reaches, runLevel, step, turnMoves, youFell } from '../shared/sim';
+import { BOARD_W, CELL, FOE_KINDS, MAX_POWER, STAR_GOALS, STAY, beginTurn, createState, endTurn, isGround, isMoving, landing, movesAt, outs, reaches, runLevel, step, turnMoves, youFell } from '../shared/sim';
 import type { SimEvent } from '../shared/sim';
 import type { Level, Move, RunResult, Spot, State } from '../shared/sim';
-import { rehearsal, showPush } from './guide';
+import { rehearsal } from './guide';
+import { showOf } from '../shared/show';
 import type { Ghost } from './guide';
 import { KIND_INFO } from './kinds';
 import { ISLAND_H, Scene } from './scene';
@@ -12,6 +13,10 @@ import type { Layout } from './scene';
 import { setMuted, sfx, useMuted } from './sound';
 import { PACING, loadSpeed, nextSpeed, saveSpeed } from './speed';
 import type { Speed } from './speed';
+import { THING_INFO } from '../shared/props';
+import type { ThingKind } from '../shared/props';
+import { thingsOf, turnWarning } from '../shared/twist';
+import { thingPip } from './things';
 import { SIDE_W, TERRAIN_INFO, foePip, icon, iconSize, kindPip, terrainOf, terrainPip, useViewport } from './uiart';
 import type { Viewport } from './uiart';
 
@@ -38,10 +43,14 @@ export type PlayProps = {
    * they can watch turn 1 play out before they commit.
    */
   preview?: boolean;
+  /** Things on this island the player hasn't met: their name tags float over them until the first push. */
+  meeting?: ThingKind[];
   /** Leave a replay, or a test run in the editor. Shows a close button. */
   onClose?: () => void;
   /** False while a sheet (title, results) covers the screen: hides the HUD and controls. */
   active: boolean;
+  /** The players some foes stand for, by foe index: shown under the HUD, crossed out once pushed off. */
+  names?: (string | null)[] | undefined;
   /** Sheets drawn over the scene. */
   children?: ReactNode;
 };
@@ -83,6 +92,30 @@ const gameLayout = (v: Viewport): Layout => {
   };
 };
 
+/**
+ * How far down the board the players' names reach, in board pixels: on a narrow screen
+ * they are listed under the HUD, over the top of the board. Nothing when they are beside it.
+ */
+const rosterReach = (canvas: HTMLCanvasElement | null, roster: HTMLElement | null): number => {
+  if (!canvas || !roster) return 0;
+  const [boardX = 0, boardY = 0, scale = 1] = (canvas.dataset.board ?? '').split(',').map(Number);
+  const c = canvas.getBoundingClientRect();
+  const r = roster.getBoundingClientRect();
+  if ((r.right - c.left) / scale <= boardX || (r.left - c.left) / scale >= boardX + BOARD_W) return 0;
+  return Math.max(0, (r.bottom - c.top) / scale - boardY);
+};
+
+/** Where the controls under the board start, in board pixels down the board: on a short screen their hint lies over the canvas. */
+const controlsReach = (canvas: HTMLCanvasElement | null, controls: HTMLElement | null): number => {
+  if (!canvas || !controls) return Infinity;
+  const [boardX = 0, boardY = 0, scale = 1] = (canvas.dataset.board ?? '').split(',').map(Number);
+  const c = canvas.getBoundingClientRect();
+  const r = controls.getBoundingClientRect();
+  // Beside the board (a wide screen): nothing to keep off.
+  if ((r.right - c.left) / scale <= boardX || (r.left - c.left) / scale >= boardX + BOARD_W) return Infinity;
+  return (r.top - c.top) / scale - boardY;
+};
+
 const result = (state: State, turnsPlayed: number): RunResult => {
   const fell = youFell(state);
   const o = outs(state);
@@ -95,13 +128,17 @@ const Icon = ({ name }: { name: string }) => {
 };
 
 /** One run of an island. Remount it (change its key) to start over. */
-export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEvent, preview: wantPreview = false, onClose, active, children }: PlayProps) => {
+const NONE: ThingKind[] = [];
+
+export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEvent, preview: wantPreview = false, meeting = NONE, onClose, active, names, children }: PlayProps) => {
   const watching = mode === 'watch';
   const vp = useViewport(290, true);
   const layout = useMemo(() => gameLayout(vp), [vp]);
   // How far each power carries a lone slime here (further on ice), for drag-to-aim.
   const reach = useMemo(() => reaches(!!level.ice), [level.ice]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rosterRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<Scene | null>(null);
   const sim = useRef<State>(createState(level));
   /** Your move each turn so far. */
@@ -122,6 +159,8 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
   const phaseFrames = useRef(0);
   const simAcc = useRef(1);
   const freeze = useRef(0);
+  // The island just changed under them (tide, cracks): on the last turn, let it show before the results.
+  const shifted = useRef(false);
   const before = useRef<Spot[]>([]);
   const fast = useRef(false);
 
@@ -130,6 +169,33 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
   const [spots, setSpots] = useState<string>(() => JSON.stringify([level.you, ...level.foes].map((s) => ({ x: s.x, y: s.y, alive: true }))));
   const [busy, setBusy] = useState(false);
   const [knocked, setKnocked] = useState<boolean[]>(() => level.foes.map(() => false));
+  // On a narrow screen the players' names sit over the top of the island. When that
+  // would cover a slime as the run starts, they go down above the hint instead.
+  // Kept for the layout it was measured in: a new screen size measures again.
+  const [lowIn, setLowIn] = useState<Layout | null>(null);
+  const rosterLow = lowIn === layout;
+  const rosterLowRef = useRef(false);
+  useEffect(() => {
+    rosterLowRef.current = rosterLow;
+  }, [rosterLow]);
+  useLayoutEffect(() => {
+    if (rosterLow) return;
+    const canvas = canvasRef.current;
+    const roster = rosterRef.current;
+    if (!canvas || !roster) return;
+    const c = canvas.getBoundingClientRect();
+    const r = roster.getBoundingClientRect();
+    const scale = c.width / layout.w;
+    if (!scale) return;
+    const boardX = layout.boardX ?? Math.floor((layout.w - BOARD_W) / 2);
+    const covers = sim.current.bodies.some((b) => {
+      if (!b.alive) return false;
+      const left = c.left + (boardX + b.x - 9) * scale;
+      const top = c.top + (layout.boardY + b.y - 19) * scale;
+      return left < r.right && left + 18 * scale > r.left && top < r.bottom && top + 24 * scale > r.top;
+    });
+    if (covers) setLowIn(layout);
+  }, [layout, rosterLow, active, names]);
   const [touched, setTouched] = useState(false);
   const [over, setOver] = useState(false);
   // Playback speed: remembered per browser, read by the loop through the ref.
@@ -153,7 +219,7 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
   // and clear of the lines to the foes (where their arrows are) when it can be.
   const [demo] = useState<Move>(() => {
     if (!coachAtStart) return STAY;
-    const lead = showPush(level);
+    const lead = showOf(level);
     if (lead) return lead;
     // A foe that moves this turn may be charging: its arrow then carries on past you,
     // so the far side of you is taken as well.
@@ -276,6 +342,7 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
     if (!canvas) return;
     const scene = sceneRef.current ?? new Scene(canvas, level, layout);
     sceneRef.current = scene;
+    scene.setNames(names ?? []);
     let frame = 0;
     let raf = 0;
 
@@ -288,8 +355,9 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
         else if (e.kind === 'boom') {
           sfx.bump(3);
           sfx.bonk(3);
-        } else if (e.kind === 'crumble') sfx.poof();
-        else {
+        } else if (e.kind === 'crumble' || e.kind === 'sink') sfx.poof();
+        else if (e.kind === 'fling') sfx.bump(2);
+        else if (e.kind === 'fall') {
           sfx.fall();
           if (e.who === 0) sfx.oops();
           else sfx.score(outs(s0()));
@@ -306,8 +374,9 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
       const pace = PACING[speedRef.current];
       if (phase.current === 'windup') {
         if (phaseFrames.current >= pace.windup && pending.current) {
-          launch(s, pending.current);
+          const started = beginTurn(s, level, pending.current);
           scene.launched(s, pending.current);
+          if (started.length) heard(started);
           sfx.launch(Math.max(0, ...pending.current.map((m, i) => (s.bodies[i]?.alive ? m.p : 0))));
           before.current = s.bodies.map((b) => ({ x: b.x, y: b.y }));
           simAcc.current = 0;
@@ -333,6 +402,7 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
             }
             // Cracked grass that was slid over falls away now.
             const after = endTurn(s, level);
+            shifted.current = after.length > 0;
             if (after.length) {
               heard(after);
               scene.setGone(s.gone);
@@ -351,7 +421,9 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
           }
         }
       } else if (phase.current === 'settle') {
-        if (phaseFrames.current > pace.settle && !scene.busy()) {
+        const last = youFell(s) || outs(s) === level.foes.length || moves.current.length >= level.turns;
+        const linger = last && shifted.current ? 50 : 0;
+        if (phaseFrames.current > pace.settle + linger && !scene.busy()) {
           const played = moves.current.length;
           setTurn(played);
           if (level.star && !starRef.current && runLevel(level, moves.current).star) {
@@ -398,9 +470,13 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
       // First time: a hand drags out from your slime and the arrow grows after it,
       // on a loop, until the player touches anything.
       let hand: Spot | null = null;
+      let handPath: [Spot, Spot] | null = null;
       const you = s.bodies[0];
       const show = demoRef.current;
       if (coach.current && onScreen.current && p === 'aim' && moves.current.length === 0 && arrows && you) {
+        // The whole way the hand goes, whatever part of its loop it is in: name tags keep off it.
+        const whole = reach[show.p] ?? 30;
+        handPath = [you, { x: you.x + DIR[show.d]![0] * whole, y: you.y + DIR[show.d]![1] * whole }];
         const c = phaseFrames.current % 170;
         const u = c < 25 ? 0 : c < 90 ? (c - 25) / 65 : c < 125 ? 1 : -1;
         if (u >= 0) {
@@ -474,6 +550,12 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
         // Falls, popups and sparks follow the playback speed while a turn plays out.
         rate: p === 'aim' || p === 'over' ? 1 : (fast.current ? HOLD_SPEED : PACING[speedRef.current].sim) / PACING.normal.sim,
         hand,
+        handPath,
+        // Who the players are, until the first push.
+        // Players' names are not drawn over their slimes: the list at the top says who is who.
+        intro: p === 'aim' && moves.current.length === 0 && !rehearsing ? meeting : null,
+        introTop: rosterLowRef.current ? 0 : rosterReach(canvasRef.current, rosterRef.current),
+        introBottom: controlsReach(canvasRef.current, controlsRef.current),
         frame,
       });
     };
@@ -583,7 +665,9 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
       ? 'Hold the island to fast-forward.'
       : watching
         ? 'Your best run.'
-        : !touched
+        : turnWarning(level, turn) && !previewing
+          ? turnWarning(level, turn)
+          : !touched
           ? 'Drag to aim. Arrows show what each slime does this turn.'
           : plan.p === 0
             ? 'No power: you stay put this turn.'
@@ -594,6 +678,20 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
             : turnsLeft === 1
               ? 'Last turn.'
               : 'Everyone moves at once. No take-backs.';
+
+  const roster = (
+    <div className={`roster outlined ${rosterLow ? 'low' : ''}`} ref={rosterRef} aria-label="Players on this island">
+      <span className="roster-lead">On this island:</span>
+      {(names ?? []).map((n, i) =>
+        n ? (
+          <span key={i} className={knocked[i] ? 'off' : ''}>
+            <img className="px" src={foePip(i, !!knocked[i])} alt="" />
+            u/{n}
+          </span>
+        ) : null
+      )}
+    </div>
+  );
 
   return (
     <div className={`play ${vp.wide ? 'wide' : ''}`}>
@@ -612,7 +710,9 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
       {active && (
         <div className="col">
           <div className="hud">
-            <div className="turns outlined" aria-label={`Turn ${Math.min(turn + 1, level.turns)} of ${level.turns}`}>
+            <div className={`turns outlined ${previewing ? 'previewing' : ''}`} aria-label={`Turn ${Math.min(turn + 1, level.turns)} of ${level.turns}`}>
+              {/* While the first-turn preview plays its label takes the turn counter's place: up here it can never cover a slime or a sign on the island. */}
+              {previewing && <span className="preview-tag">Preview</span>}
               <span className="lbl">{watching ? 'Replay' : 'Turn'}</span>
               {Array.from({ length: level.turns }, (_, i) => (
                 <span key={i} className={`pip ${i < turn ? 'done' : i === turn && !over ? 'now' : ''}`} />
@@ -645,10 +745,11 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
               )}
             </div>
           </div>
-          {previewing && <p className="preview-tag">Preview</p>}
+          {names?.some((n) => n) && !rosterLow && roster}
           <div className="spacer" />
+          {names?.some((n) => n) && rosterLow && roster}
           {!over && (
-            <div className="controls">
+            <div className="controls" ref={controlsRef}>
               <p className="hint outlined">{hint}</p>
               {!watching && (
                 <div className="aim-row">
@@ -716,11 +817,19 @@ export const Play = ({ level, mode = 'play', script = null, onTurn, onDone, onEv
                 </li>
               ))}
             </ul>
-            <p className="center-text">Nobody leaves the island unless pushed.</p>
-            {terrainOf(level).length > 0 && (
+            <p className="center-text">{level.tide ? 'Nobody leaves the island unless pushed, or the tide takes the ground under them.' : 'Nobody leaves the island unless pushed.'}</p>
+            {(terrainOf(level).length > 0 || thingsOf(level).length > 0) && (
               <>
                 <p className="kicker">On this island</p>
                 <ul className="legend">
+                  {thingsOf(level).map((t) => (
+                    <li key={t}>
+                      <img className="px" src={thingPip(t)} alt="" />
+                      <span>
+                        <b>{THING_INFO[t].name}</b> {THING_INFO[t].line}
+                      </span>
+                    </li>
+                  ))}
                   {terrainOf(level).map((t) => (
                     <li key={t}>
                       <img className="px" src={terrainPip(t)} alt="" />

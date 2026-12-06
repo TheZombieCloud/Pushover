@@ -12,7 +12,11 @@ import { drawRows, spriteSize } from './sprites';
  * Top and underside never share colours: the top is bright, the face below its lip
  * is dark turf (or icicles), then soil, then stone, so the two can't be confused.
  *
- * Two looks: a grassy island, and a frozen one for ice days.
+ * Ice days get a frozen island and jelly day a pink one. Every other island picks one
+ * of five looks from its own shape, so it looks the same wherever it's drawn: a green
+ * meadow, a golden one, a heather moor, a dry steppe or a meadow over old ruins.
+ * Colour already means something on the top (blue/white is ice, pink is jelly, red and
+ * orange are danger, brown patches are mud), so the looks keep clear of those.
  */
 
 /** Canvas rows below the board that the rock may use. */
@@ -47,6 +51,18 @@ type Theme = {
   /** Things trailing down the rock face, if any. */
   vines: string[][];
   decor: Record<string, string>;
+  /** How deep the rock hangs: rows under the rim, and extra rows per pixel inland. */
+  hang?: [number, number];
+  /** How ragged the bottom is (1 = the usual teeth). */
+  jag?: number;
+  /** The most rows the rock may hang under the rim: cut flat, like a mesa. */
+  cap?: number;
+  /** Stone cells: width, height, and how much wider than tall they are drawn. */
+  stones?: [number, number, number];
+  /** Bricks laid in courses instead of loose stones. */
+  bricks?: boolean;
+  /** How likely a vine is at each long stretch of rim. */
+  vineChance?: number;
 };
 
 const TUFTS = [
@@ -97,6 +113,189 @@ const GRASS: Theme = {
   },
 };
 
+/** A golden meadow: olive-gold grass with fallen yellow leaves, over big round grey stones. */
+const AUTUMN: Theme = {
+  edge: '#3d4217',
+  lo: '#8c9433',
+  blade: '#959d36',
+  base: '#a8b040',
+  glow: '#c5c85a',
+  light: '#dcd876',
+  face: '#6c7327',
+  tip: '#3d4217',
+  overhang: [1, 2, 3, 3, 2, 1, 2, 2, 3, 2, 1, 1, 2, 3, 2, 1],
+  rock: ['#261d26', '#47393f', '#6c5a58', '#948070', '#bca78c'],
+  scatter: [
+    { rows: TUFTS[0]!, chance: 0.1 },
+    { rows: TUFTS[2]!, chance: 0.1 },
+    { rows: ['..yy', '.yyY', 'yyY.', 'Y...'], chance: 0.14 }, // leaf
+    { rows: ['aa..', 'aaaA', '.aaA', '...A'], chance: 0.12 }, // leaf
+    { rows: ['.yy...', 'yyY.aa', 'Y..aaA', '....A.'], chance: 0.1 }, // two leaves
+  ],
+  edgeTuft: ['.e.e.', 'ehehe'],
+  vines: [
+    ['.v.', '.v.', 'v..', 'va.', '.v.', '.V.'],
+    ['v.', 'v.', '.v', 'av', 'v.', 'V.'],
+  ],
+  decor: {
+    e: '#3d4217',
+    d: '#8c9433',
+    l: '#c5c85a',
+    h: '#eae68e',
+    y: '#f4d04c',
+    Y: '#b68a26',
+    a: '#ecba4c',
+    A: '#b8862c',
+    v: '#7a7a2c',
+    V: '#55541f',
+    r: '#47393f',
+  },
+  stones: [14, 9, 1.2],
+  vineChance: 0.07,
+};
+
+/** A heather moor: sage grass in purple heather and grey stones, over a deep craggy slate keel. */
+const MOOR: Theme = {
+  edge: '#22402c',
+  lo: '#58894c',
+  blade: '#5d9050',
+  base: '#6b9e5a',
+  glow: '#84b46c',
+  light: '#9ec984',
+  face: '#3b6a42',
+  tip: '#22402c',
+  overhang: [3, 4, 5, 4, 3, 2, 3, 4, 5, 3, 2, 3, 4, 5, 4, 2],
+  rock: ['#1c1a24', '#36333f', '#55525d', '#78757d', '#9e9aa0'],
+  scatter: [
+    { rows: ['.p.p.', 'pPpPp', 'PpPpP', '.ddd.'], chance: 0.18 }, // heather
+    { rows: ['p.p', 'PpP', '.d.'], chance: 0.16 }, // heather
+    { rows: ['.p..p.', 'pPp.pP', 'PpPpPp', '.dddd.'], chance: 0.1 }, // heather
+    { rows: TUFTS[1]!, chance: 0.08 },
+    { rows: ['.ss.', 'sssS', '.SS.'], chance: 0.1 }, // stone
+  ],
+  edgeTuft: ['.p.p.', 'pePep'],
+  vines: [['v.', 'v.', '.v', 'V.']],
+  decor: {
+    e: '#22402c',
+    d: '#3b6a42',
+    l: '#84b46c',
+    h: '#b8dc98',
+    p: '#a77ad0',
+    P: '#6e4496',
+    s: '#cfcac2',
+    S: '#8c8890',
+    v: '#3b6a42',
+    V: '#22402c',
+    r: '#36333f',
+  },
+  hang: [8, 1.85],
+  jag: 1.7,
+  stones: [7, 10, 0.75],
+  vineChance: 0.06,
+};
+
+/** A dry steppe: straw-gold grass, pale pebbles and a few olive shrubs, over layered sandstone. */
+const STEPPE: Theme = {
+  edge: '#5a481c',
+  lo: '#b89c4a',
+  blade: '#bda24e',
+  base: '#cfb45c',
+  glow: '#e0ca7a',
+  light: '#efdd98',
+  face: '#937838',
+  tip: '#5a481c',
+  overhang: [1, 1, 2, 2, 1, 1, 2, 1, 1, 2, 2, 1, 1, 1, 2, 1],
+  rock: ['#3a2829', '#70493a', '#a1704c', '#c99a62', '#e6c58c'],
+  scatter: [
+    { rows: ['..h..', 'h.h.h', '.hlh.', '.ddd.'], chance: 0.13 }, // dry tuft
+    { rows: ['h.h', 'hlh', 'ddd'], chance: 0.12 }, // dry tuft
+    { rows: ['.ss', 'sSS'], chance: 0.1 }, // pebbles
+    { rows: ['.s..s', 'sS.sS'], chance: 0.06 }, // pebbles
+    { rows: ['.gg.', 'gGgg', 'GGgG', '.dd.'], chance: 0.07 }, // shrub
+  ],
+  edgeTuft: ['.h.h.', 'hehdh'],
+  vines: [],
+  decor: {
+    e: '#5a481c',
+    d: '#9a7f3c',
+    l: '#e0ca7a',
+    h: '#f6eab4',
+    s: '#efe8da',
+    S: '#b3a690',
+    g: '#87a046',
+    G: '#5e7630',
+    r: '#70493a',
+  },
+  // A mesa: sheer layered cliffs cut off flat underneath.
+  hang: [10, 2.4],
+  jag: 0.5,
+  cap: 17,
+  stones: [24, 4, 4],
+};
+
+/** Old ruins: deep green grass with worn paving set into it, over mossy masonry hung with ivy. */
+const RUINS: Theme = {
+  edge: '#163a26',
+  lo: '#3d874c',
+  blade: '#428e50',
+  base: '#4f9e5a',
+  glow: '#68b66c',
+  light: '#86cc82',
+  face: '#276638',
+  tip: '#163a26',
+  overhang: [2, 2, 3, 2, 2, 1, 2, 3, 2, 2, 1, 2, 2, 3, 2, 2],
+  rock: ['#211d26', '#433b42', '#69605f', '#918679', '#b9ad98'],
+  scatter: [
+    { rows: ['.sssss.ss.', 'sllssSslsS', 'ssssSSsssS', '.SSSS.SSS.'], chance: 0.13 }, // paving
+    { rows: ['..ssss.', '.sllssS', 'sssssSS', 'sSSSSS.'], chance: 0.09 }, // paving
+    { rows: ['sl.ss', 'sSsSS', '.SS..'], chance: 0.08 }, // broken paving
+    { rows: TUFTS[0]!, chance: 0.1 },
+    { rows: TUFTS[2]!, chance: 0.08 },
+    { rows: ['.w.', 'wyw', '.w.', '.d.'], chance: 0.05 }, // daisy
+  ],
+  edgeTuft: ['.e.e.', 'ehehe'],
+  vines: [
+    ['.v.', 'vl.', '.v.', '.vl', 'v..', 'vl.', '.v.', '.vl', '.v.', 'lv.', '.V.'],
+    ['v.', 'vl', '.v', 'lv', 'v.', 'vl', '.v', 'V.'],
+    ['.v', 'lv', 'v.', 'vl', '.v', '.V'],
+  ],
+  decor: {
+    e: '#163a26',
+    d: '#3d874c',
+    l: '#68b66c',
+    h: '#b4e88a',
+    w: '#ffffff',
+    y: '#ffd23f',
+    s: '#b4b2a4',
+    S: '#868a7e',
+    v: '#2f7d3a',
+    V: '#1e5a2c',
+    r: '#433b42',
+  },
+  hang: [7, 1.7],
+  stones: [9, 4, 1],
+  bricks: true,
+  vineChance: 0.3,
+};
+
+const LOOKS = [GRASS, AUTUMN, MOOR, STEPPE, RUINS];
+
+/**
+ * The look an ordinary island gets, from where its grass is (cracked or not), so the
+ * same island looks the same everywhere. The pool reuses some outlines a lot; the
+ * starting value is one that spreads the pool's islands evenly over the looks.
+ */
+export const lookOf = (shape: string[]): number => {
+  let h = 2166136261 ^ 187;
+  for (const row of shape) {
+    for (const ch of row) h = Math.imul(h ^ (ch === '.' ? 46 : 35), 16777619);
+    h = Math.imul(h ^ 47, 16777619);
+  }
+  h = Math.imul(h ^ (h >>> 15), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return ((h ^ (h >>> 16)) >>> 0) % LOOKS.length;
+};
+
 const ICE: Theme = {
   edge: '#2b4a7a',
   lo: '#b4d8ee',
@@ -119,6 +318,26 @@ const ICE: Theme = {
   edgeTuft: null,
   vines: [],
   decor: { w: '#ffffff', s: '#b4d8ee', c: '#9cc9e6', p: '#a8d8f0', r: '#473554' },
+};
+
+/** Jelly day: the whole island is pink jelly, dripping over the edge, with sprinkles on top. */
+const JELLY: Theme = {
+  edge: '#8a2a6a',
+  lo: '#e85fa8',
+  blade: '#f27cbc',
+  base: '#ff9fd6',
+  glow: '#ffc2e6',
+  light: '#ffe0f2',
+  face: '#d14f98',
+  tip: '#ffb9e0',
+  // Drips: long and round-ended.
+  overhang: [3, 6, 8, 5, 3, 2, 4, 7, 5, 3, 2, 3, 6, 4, 2, 3],
+  // Jelly all the way down: deep strawberry inside, lighter where light gets through.
+  rock: ['#4a0f22', '#8a1c3c', '#c23356', '#e8607a', '#ffa0b0'],
+  scatter: [{ rows: ['.ww.', 'wwww', '.ww.'], chance: 0.1 }], // gloss
+  edgeTuft: null,
+  vines: [],
+  decor: { w: '#ffffff', r: '#8a1c3c' },
 };
 
 // Thickness of the soil under the turf.
@@ -154,9 +373,20 @@ const px = (ctx: Ctx, x: number, y: number, color: string) => {
   ctx.fillRect(x, y, 1, 1);
 };
 
-/** `gone`: cracked cells that have fallen away, drawn as square holes. */
-export const makeIsland = (shape: string[], ice = false, gone: number[] = []): HTMLCanvasElement => {
-  const theme = ice ? ICE : GRASS;
+/** `gone`: cracked cells that have fallen away, drawn as square holes. `jelly`: jelly day's pink island. */
+const themeOf = (shape: string[], ice: boolean, jelly: boolean, look?: number): Theme =>
+  jelly ? JELLY : ice ? ICE : LOOKS[look ?? lookOf(shape)]!;
+
+/** The two colours cracks are drawn in on this island (dark line, light edge), from its look. */
+export const crackInk = (shape: string[], ice = false, jelly = false): [string, string] => {
+  const theme = themeOf(shape, ice, jelly);
+  return theme === GRASS ? ['#2f5e2b', '#8fd36a'] : [theme.edge, theme.light];
+};
+
+/** `look`: a fixed look (0 is the green meadow), for art that should not vary. */
+export const makeIsland = (shape: string[], ice = false, gone: number[] = [], jelly = false, look?: number): HTMLCanvasElement => {
+  const theme = themeOf(shape, ice, jelly, look);
+  const [hangBase, hangSlope] = theme.hang ?? [HANG_BASE, HANG_SLOPE];
   const ROCK = theme.rock;
   const W = BOARD_W;
   const TOP = BOARD_H;
@@ -195,7 +425,7 @@ export const makeIsland = (shape: string[], ice = false, gone: number[] = []): H
     let end = -1;
     for (let y = 0; y < H; y++) {
       if (g(x, y)) {
-        reach = Math.max(reach, y + HANG_BASE + HANG_SLOPE * dist[y * W + x]!);
+        reach = Math.max(reach, y + hangBase + hangSlope * dist[y * W + x]!);
         last = y;
         end = -1;
         continue;
@@ -203,7 +433,7 @@ export const makeIsland = (shape: string[], ice = false, gone: number[] = []): H
       if (last < 0) continue;
       if (end < 0) {
         const tall = reach - last;
-        end = Math.min(H - 2, Math.round(reach + JAG[(x + 5) % JAG.length]! * Math.min(1, tall / 20)));
+        end = Math.min(H - 2, Math.round(Math.min(reach, last + (theme.cap ?? 99)) + JAG[(x + 5) % JAG.length]! * (theme.jag ?? 1) * Math.min(1, tall / 20)));
         // If the top starts again further down this column, this is a hole or a bite:
         // let the far rim's rock fill only the top of it, so sky always shows below.
         let next = -1;
@@ -223,9 +453,13 @@ export const makeIsland = (shape: string[], ice = false, gone: number[] = []): H
   const soil = (x: number) => SOIL[(x + 7) % SOIL.length]!;
 
   // --- stones: irregular flat cells, each lit on its top-left and dark on its bottom-right.
-  const SX = 10;
-  const SY = 7;
+  const [SX, SY, SQUASH] = theme.stones ?? [10, 7, 1.3];
   const stoneAt = (x: number, y: number): number => {
+    if (theme.bricks) {
+      // Courses of bricks, each course set half a brick over from the last.
+      const row = Math.floor(y / SY);
+      return Math.floor((x + (row & 1) * (SX / 2)) / SX) * 4099 + row * 131 + 7;
+    }
     const gx0 = Math.floor(x / SX);
     const gy0 = Math.floor(y / SY);
     let best = 0;
@@ -234,7 +468,7 @@ export const makeIsland = (shape: string[], ice = false, gone: number[] = []): H
       for (let gx = gx0 - 1; gx <= gx0 + 1; gx++) {
         const sx = gx * SX + (gy & 1) * (SX / 2) + 2 + hash(gx, gy, 71) * (SX - 4);
         const sy = gy * SY + 1 + hash(gx, gy, 72) * (SY - 2);
-        const d = ((x - sx) / 1.3) ** 2 + (y - sy) ** 2;
+        const d = ((x - sx) / SQUASH) ** 2 + (y - sy) ** 2;
         if (d < bestD) {
           bestD = d;
           best = gx * 4099 + gy * 131 + 7;
@@ -287,7 +521,7 @@ export const makeIsland = (shape: string[], ice = false, gone: number[] = []): H
   // Vines trailing from the turf, and roots under the deepest rock.
   let lastVine = -99;
   for (const e of edges) {
-    if (theme.vines.length && e.total >= 10 && e.x - lastVine > 9 && hash(e.x, e.y, 91) < 0.1) {
+    if (theme.vines.length && e.total >= 10 && e.x - lastVine > 9 && hash(e.x, e.y, 91) < (theme.vineChance ?? 0.1)) {
       lastVine = e.x;
       const vine = theme.vines[Math.floor(hash(e.x, e.y, 92) * theme.vines.length)]!;
       drawRows(ctx, vine, e.x - 1, e.y + turf(e.x, e.total), theme.decor);

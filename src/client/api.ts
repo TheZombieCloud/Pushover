@@ -6,13 +6,16 @@ export const call = async <T,>(path: string, body?: unknown, headers: Record<str
     headers: { 'Content-Type': 'application/json', ...headers },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {
-    const msg = (data as ErrorResponse | null)?.message ?? `HTTP ${res.status}`;
-    throw new Error(msg);
+    const data: Partial<ErrorResponse> | null = await res.json().catch(() => null);
+    throw new Error(typeof data?.message === 'string' ? data.message : `HTTP ${res.status}`);
   }
-  return data as T;
+  const data: T = await res.json();
+  return data;
 };
+
+/** The words to show for something that went wrong. */
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : 'Something went wrong');
 
 export const fmtTime = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000));

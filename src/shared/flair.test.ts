@@ -23,3 +23,11 @@ test('the flair gets grander as the stars add up', () => {
 test('even the longest flair fits in Reddit’s 64 characters', () => {
   assert.ok(playerFlair(9999, 9999)!.text.length <= 64);
 });
+
+test('a slime on today\'s island says so, in green, and keeps the rest', () => {
+  const f = playerFlair(4, 12, 13);
+  assert.equal(f?.text, '🟢 ★★ 12 · Shover · 4-day streak · slime on No. 13');
+  assert.equal(f?.backgroundColor, '#3fae5a');
+  assert.equal(playerFlair(0, 0, 13)?.text, '🟢 Pushover · slime on No. 13');
+  for (const stars of [0, 1, 10, 25, 50, 100]) assert.ok((playerFlair(999, stars, 999)?.text.length ?? 0) <= 64, 'fits Reddit\'s 64 characters');
+});

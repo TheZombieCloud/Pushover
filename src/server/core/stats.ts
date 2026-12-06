@@ -94,3 +94,38 @@ export const yesterdaysDare = async (pid: string): Promise<string | null> => {
   if (clears / players > DARE_MAX_SHARE) return null;
   return clears === 0 ? `none of ${players} cleared yesterday's` : `only ${clears} of ${players} cleared yesterday's`;
 };
+
+const RETURN_DAYS = 60;
+
+/**
+ * For the mod menu: do players come back? Read from the dailies' leaderboards, so it
+ * covers every daily since the first. Counts only: no usernames.
+ */
+export const returnReport = async (first: string, today: string, dayBefore: (id: string) => string, numberOf: (id: string) => Promise<number>): Promise<string> => {
+  const days: string[] = [];
+  for (let d = today; d >= first && days.length < RETURN_DAYS; d = dayBefore(d)) days.unshift(d);
+  const playersOf = new Map<string, Set<string>>();
+  for (const d of days) playersOf.set(d, new Set((await redis.zRange(`lb:${d}`, 0, -1, { by: 'rank' })).map((r) => r.member)));
+  const daysPlayed = new Map<string, number>();
+  for (const set of playersOf.values()) for (const u of set) daysPlayed.set(u, (daysPlayed.get(u) ?? 0) + 1);
+  const total = daysPlayed.size;
+  const by = (n: number) => [...daysPlayed.values()].filter((k) => (n >= 3 ? k >= 3 : k === n)).length;
+  const share = (part: number, whole: number) => (whole > 0 ? ` (${Math.round((part / whole) * 100)}%)` : '');
+  const lines = [
+    `Players on any daily: ${total}`,
+    `Played 1 day: ${by(1)}${share(by(1), total)} · 2 days: ${by(2)}${share(by(2), total)} · 3 or more: ${by(3)}${share(by(3), total)}`,
+  ];
+  // Each of the last 7 days: players, and how many had played an earlier daily.
+  const seen = new Set<string>();
+  const rows: string[] = [];
+  for (const d of days) {
+    const set = playersOf.get(d) ?? new Set<string>();
+    const back = [...set].filter((u) => seen.has(u)).length;
+    const yesterday = playersOf.get(dayBefore(d));
+    const fromYesterday = yesterday ? [...yesterday].filter((u) => set.has(u)).length : 0;
+    rows.push(`No. ${await numberOf(d)}: ${set.size} played · ${back} had played before · ${fromYesterday}${yesterday ? ` of ${yesterday.size}` : ''} from the day before`);
+    for (const u of set) seen.add(u);
+  }
+  lines.push('', 'Last 7 dailies:', ...rows.slice(-7));
+  return lines.join('\n');
+};

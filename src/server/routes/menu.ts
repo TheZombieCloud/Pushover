@@ -1,8 +1,11 @@
 import { Hono } from 'hono';
 import type { UiResponse } from '@devvit/web/shared';
 import { context, reddit, redis } from '@devvit/web/server';
+import { boardKeys } from '../core/board';
 import { getPuzzle, puzzleIdForPost, resetMine, todayId } from '../core/game';
-import { islandReport, statKeys } from '../core/stats';
+import { islandReport, returnReport, statKeys } from '../core/stats';
+import { dailyNumber, dayBefore, firstDay } from '../core/days';
+import { ensureHallPost, rebuildHall } from '../core/hall';
 import { backfillScoreThreads, createDailyPost, createTestPost } from '../core/post';
 
 export const menu = new Hono();
@@ -55,7 +58,10 @@ menu.post('/reroll-today', async (c) => {
     const pid = todayId();
     const username = await reddit.getCurrentUsername();
     if (username) await resetMine(pid, username);
-    await redis.del(`puzzle:${pid}`, `lb:${pid}`, `first:${pid}`, ...statKeys(pid));
+    await redis.del(`puzzle:${pid}`, ...boardKeys(pid), `first:${pid}`, ...statKeys(pid));
+    // The pool gives the same island for the same day: move on to the next one.
+    await redis.incrBy(`reroll:${pid}`, 1);
+    await redis.expire(`reroll:${pid}`, 3 * 24 * 60 * 60);
     return c.json<UiResponse>({ navigateTo: await go(createDailyPost) });
   } catch (error) {
     console.error('reroll-today failed', error);
@@ -87,6 +93,41 @@ menu.post('/island-stats', async (c) => {
       form: { title: `Stats for ${name}`, description: await islandReport(puzzle), acceptLabel: 'Close', fields: [] },
     },
   });
+});
+
+// Mods only: post the pinned leaderboard (or go to the one already up).
+menu.post('/post-hall', async (c) => {
+  const sub = context.subredditName;
+  if (!sub) return c.json<UiResponse>({ showToast: 'No subreddit here' }, 400);
+  try {
+    const id = await ensureHallPost(sub);
+    return c.json<UiResponse>({ navigateTo: `https://reddit.com/r/${sub}/comments/${id}` });
+  } catch (error) {
+    console.error('post-hall failed', error);
+    return c.json<UiResponse>({ showToast: 'Couldn’t post the leaderboard' }, 400);
+  }
+});
+
+// Mods only: recompute the all-time totals from every island's records.
+menu.post('/rebuild-hall', async (c) => {
+  try {
+    const { players, islands } = await rebuildHall();
+    return c.json<UiResponse>({ showToast: { text: `Leaderboards rebuilt: ${players} players from ${islands} islands`, appearance: 'success' } });
+  } catch (error) {
+    console.error('rebuild-hall failed', error);
+    return c.json<UiResponse>({ showToast: 'Couldn’t rebuild the leaderboards' }, 400);
+  }
+});
+
+// Mods only: do players come back from one daily to the next?
+menu.post('/return-report', async (c) => {
+  try {
+    const description = await returnReport(await firstDay(), todayId(), dayBefore, dailyNumber);
+    return c.json<UiResponse>({ showForm: { name: 'islandStats', form: { title: 'Do players come back?', description, acceptLabel: 'Close', fields: [] } } });
+  } catch (error) {
+    console.error('return-report failed', error);
+    return c.json<UiResponse>({ showToast: 'Couldn’t build the report' }, 400);
+  }
 });
 
 // Anyone: delete everything Pushover stores about you here. Asks first; the form deletes.

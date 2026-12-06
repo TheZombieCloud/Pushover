@@ -104,6 +104,9 @@ const ICONS: Record<string, string[]> = {
   speed1: ['c..', 'cc.', 'ccc', 'cc.', 'c..'],
   speed2: ['c...c..', 'cc..cc.', 'ccc.ccc', 'cc..cc.', 'c...c..'],
   speed3: ['c...c...c..', 'cc..cc..cc.', 'ccc.ccc.ccc', 'cc..cc..cc.', 'c...c...c..'],
+  // The leaderboard's first place wears a crown; sparkles twinkle round its row.
+  crown: ['.k...k...k.', 'khk.khk.kyk', 'kyykyhykyyk', 'kyyyyhyyyyk', 'khyyyyyyydk', 'kdpdhdpdhdk', 'kdddddddddk', 'kkkkkkkkkkk'],
+  sparkle: ['...h...', '...h...', '..hyh..', 'hhyyyhh', '..hyh..', '...h...', '...h...'],
 };
 
 const toUrl = (rows: string[], shadow = false): string => {

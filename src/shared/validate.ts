@@ -1,5 +1,7 @@
-import { BUMPER_R, CELL, COLS, FOE_KINDS, MAX_FOES, MAX_ROCKS, MAX_TURNS, RADIUS, ROCK_SIZES, ROWS, isGround, isValidMove, runLevel } from './sim.ts';
+import { BUMPER_R, CELL, COLS, FOE_KINDS, MAX_FOES, MAX_ROCKS, MAX_TURNS, RADIUS, ROCK_SIZES, ROWS, isGround, isValidMove, reachOf, runLevel } from './sim.ts';
 import type { Fence, Foe, Level, Move, Rock, Spot, StarGoal } from './sim.ts';
+import { MAX_PROPS, PROP_KINDS, PROP_SPECS } from './props.ts';
+import type { Prop } from './props.ts';
 
 /*
  * The rules a player-made island must pass. The editor uses the small checks
@@ -50,18 +52,37 @@ export const bumperFits = (shape: string[], b: Spot): boolean => rockFits(shape,
 
 const apart = (a: Spot, b: Spot) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
 
-/** Is this spot clear of the other slimes, every boulder and every bumper? */
-export const clearOf = (s: Spot, slimes: Spot[], rocks: Rock[], bumpers: Spot[] = []): boolean =>
-  slimes.every((o) => apart(s, o) >= MIN_GAP) && rocks.every((r) => apart(s, r) >= RADIUS + r.r + 1) && bumpers.every((b) => apart(s, b) >= RADIUS + BUMPER_R + 1);
+/** How far from its middle a thing takes up the grass. */
+export const roomOf = (p: Prop): number => PROP_SPECS[p.kind].room;
 
-/** Is this boulder clear of every slime, every other boulder and every bumper? */
-export const rockClearOf = (rock: Rock, slimes: Spot[], rocks: Rock[], bumpers: Spot[] = []): boolean =>
+/** Is this spot clear of the other slimes, every boulder, every bumper and every thing? */
+export const clearOf = (s: Spot, slimes: Spot[], rocks: Rock[], bumpers: Spot[] = [], props: Prop[] = []): boolean =>
+  slimes.every((o) => apart(s, o) >= MIN_GAP) &&
+  rocks.every((r) => apart(s, r) >= RADIUS + r.r + 1) &&
+  bumpers.every((b) => apart(s, b) >= RADIUS + BUMPER_R + 1) &&
+  props.every((p) => apart(s, p) >= RADIUS + roomOf(p) + 1);
+
+/** A thing fits here: all of it on the grass. */
+export const propFits = (shape: string[], p: Prop): boolean =>
+  rockFits(shape, { x: p.x, y: p.y, r: roomOf(p) }) && reachOf(p, MAX_TURNS).every((s) => isGround(shape, s.x, s.y));
+
+/** Is this thing clear of every slime, boulder, bumper and other thing? */
+export const propClearOf = (p: Prop, slimes: Spot[], rocks: Rock[], bumpers: Spot[], props: Prop[]): boolean =>
+  slimes.every((o) => apart(p, o) >= RADIUS + roomOf(p) + 1) &&
+  rocks.every((r) => apart(p, r) >= r.r + roomOf(p) + 2) &&
+  bumpers.every((b) => apart(p, b) >= BUMPER_R + roomOf(p) + 2) &&
+  props.every((o) => apart(p, o) >= roomOf(o) + roomOf(p) + 2);
+
+/** Is this boulder clear of every slime, every other boulder, every bumper and every thing? */
+export const rockClearOf = (rock: Rock, slimes: Spot[], rocks: Rock[], bumpers: Spot[] = [], props: Prop[] = []): boolean =>
   slimes.every((o) => apart(rock, o) >= RADIUS + rock.r + 1) &&
   rocks.every((r) => apart(rock, r) >= rock.r + r.r + 2) &&
-  bumpers.every((b) => apart(rock, b) >= rock.r + BUMPER_R + 2);
+  bumpers.every((b) => apart(rock, b) >= rock.r + BUMPER_R + 2) &&
+  props.every((p) => apart(rock, p) >= rock.r + roomOf(p) + 2);
 
-/** Is this bumper clear of every slime, boulder and other bumper? */
-export const bumperClearOf = (b: Spot, slimes: Spot[], rocks: Rock[], bumpers: Spot[]): boolean => rockClearOf({ ...b, r: BUMPER_R }, slimes, rocks, bumpers);
+/** Is this bumper clear of every slime, boulder, other bumper and thing? */
+export const bumperClearOf = (b: Spot, slimes: Spot[], rocks: Rock[], bumpers: Spot[], props: Prop[] = []): boolean =>
+  rockClearOf({ ...b, r: BUMPER_R }, slimes, rocks, bumpers, props);
 
 /** The one-cell pieces of a fence, as [row or col of the line, cell along it, across?]. */
 const fenceUnits = (f: Fence): [number, number, boolean][] | null => {
@@ -243,10 +264,28 @@ export const checkLevel = (raw: unknown, rawSolution: unknown): Checked => {
     if (wind === undefined) return no('That isn’t a wind');
   }
 
+  const props: Prop[] = [];
+  if (raw.props !== undefined) {
+    if (!Array.isArray(raw.props) || raw.props.length > MAX_PROPS) return no(`At most ${MAX_PROPS} things`);
+    for (const p of raw.props) {
+      const spot = parseSpot(p);
+      const kind = isRecord(p) ? PROP_KINDS.find((k) => k === p.kind) : undefined;
+      if (!spot || !kind) return no('That isn’t a thing the game has');
+      const aimed = !!PROP_SPECS[kind].aimed;
+      const d = aimed && isRecord(p) ? WIND_STEPS.find((w) => w === p.d) : undefined;
+      if (aimed && d === undefined) return no('That thing needs a direction');
+      const prop: Prop = { kind, ...spot, ...(d !== undefined ? { d } : {}) };
+      if (!propFits(shape, prop) || !propClearOf(prop, [], rocks, bumpers, props)) return no('Things need to sit on the grass, apart from everything else');
+      props.push(prop);
+    }
+    const portals = props.filter((p) => p.kind === 'portal').length;
+    if (portals !== 0 && portals !== 2) return no('Portals come in pairs');
+  }
+
   const slimes: Spot[] = [you, ...foes];
   for (let i = 0; i < slimes.length; i++) {
     const others = slimes.filter((_, j) => j !== i);
-    if (!clearOf(slimes[i]!, others, rocks, bumpers)) return no('Slimes need a little room between them, the boulders and the bumpers');
+    if (!clearOf(slimes[i]!, others, rocks, bumpers, props)) return no('Slimes need a little room between them and everything else');
   }
 
   const level: Level = {
@@ -260,6 +299,12 @@ export const checkLevel = (raw: unknown, rawSolution: unknown): Checked => {
     ...(fences.length ? { fences } : {}),
     ...(raw.ice === true ? { ice: true } : {}),
     ...(wind !== undefined ? { wind } : {}),
+    ...(props.length ? { props } : {}),
+    ...(raw.tide === true ? { tide: true } : {}),
+    ...(raw.jelly === true ? { jelly: true } : {}),
+    // The editor sends this since foes began to mind the things on an island. One
+    // sent without it (an older page still open) plays, and is checked, the old way.
+    ...(raw.wits === 1 ? { wits: 1 } : {}),
   };
 
   // The maker's own line proves it can be beaten, and sets par.

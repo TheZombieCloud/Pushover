@@ -15,7 +15,7 @@ export default defineConfig({
     outDir: resolve(here, '../dist-demo'),
     emptyOutDir: true,
     rollupOptions: {
-      input: { game: resolve(here, 'game.html'), splash: resolve(here, 'splash.html'), brand: resolve(here, 'brand.html') },
+      input: { game: resolve(here, 'game.html'), splash: resolve(here, 'splash.html'), brand: resolve(here, 'brand.html'), hall: resolve(here, 'hall.html'), hallFull: resolve(here, 'hall-full.html') },
     },
   },
 });

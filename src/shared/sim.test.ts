@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import poolJson from './levels.json' with { type: 'json' };
 import { dailyPoolLevel, type PoolLevel } from './pool.ts';
-import { FOE_KINDS, createState, isGround, isValidMove, lonePath, movesAt, runLevel } from './sim.ts';
+import { FOE_KINDS, createState, foesOff, isGround, isValidMove, lonePath, movesAt, runLevel } from './sim.ts';
 
 const POOL = poolJson as PoolLevel[][];
 
@@ -196,5 +196,25 @@ test('a slide judged safe never falls when it is really played', async () => {
         while (isMoving(s)) step(s, solo);
         assert.ok(s.bodies[0]!.alive, `${l.id} ${JSON.stringify(m)}`);
       }
+    }
+});
+
+test('foesOff names exactly as many foes as the run scored', () => {
+  for (const tier of POOL)
+    for (const l of tier.slice(0, 8)) {
+      const off = foesOff(l, l.solution);
+      assert.equal(off.length, runLevel(l, l.solution).score, l.id);
+      assert.deepEqual(foesOff(l, []), [], l.id);
+    }
+});
+
+test('every pool island with a thing carries a teaching push that uses it', async () => {
+  const { teach } = await import('./show.ts');
+  for (const tier of POOL)
+    for (const l of tier) {
+      if (!l.props && !l.tide && !l.jelly) continue;
+      assert.ok(l.show, `${l.id} has no teaching push`);
+      assert.deepEqual(teach(l)?.move, l.show, `${l.id}: its teaching push is stale`);
+      assert.ok(teach(l)?.used, `${l.id}: its teaching push never meets the thing`);
     }
 });

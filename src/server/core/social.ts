@@ -1,5 +1,8 @@
 import { context, reddit, redis } from '@devvit/web/server';
 import { playerFlair } from '../../shared/flair';
+import { parseNames } from './cameo';
+import { dailyNumber, dayBefore, todayId } from './days';
+import { crownedOn } from './tally';
 
 /*
  * Two small ties back into the subreddit:
@@ -44,10 +47,24 @@ export const removeStreakFlair = async (username: string): Promise<void> => {
   await redis.hDel('flair:ours', [username]);
 };
 
-/** Set the player's flair to their stars and streak (see shared/flair.ts). */
+/** Today's daily number if this player is one of its slimes. */
+const islandOf = async (username: string): Promise<number | null> => {
+  const today = todayId();
+  const names = parseNames((await redis.hGet(`puzzle:${today}`, 'names')) ?? undefined);
+  return names?.includes(username) ? dailyNumber(today) : null;
+};
+
+/** Yesterday's daily number if this player finished #1 on it. */
+const crownOf = async (username: string): Promise<number | null> => {
+  const day = dayBefore(todayId());
+  return (await crownedOn(day)) === username ? dailyNumber(day) : null;
+};
+
+/** Set the player's flair: stars, streak, and today's highlight if they have one (see shared/flair.ts). */
 export const updatePlayerFlair = async (username: string, streak: number, stars: number): Promise<void> => {
   const subredditName = context.subredditName;
-  const flair = playerFlair(streak, stars);
+  const [island, crown] = await Promise.all([islandOf(username).catch(() => null), crownOf(username).catch(() => null)]);
+  const flair = playerFlair(streak, stars, island, crown);
   if (!subredditName || !flair) return;
   try {
     const { text, backgroundColor, textColor } = flair;

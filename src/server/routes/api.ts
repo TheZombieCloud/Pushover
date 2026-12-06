@@ -1,7 +1,14 @@
 import { Hono, type Context } from 'hono';
 import { context, reddit } from '@devvit/web/server';
 import type {
+  Cameo,
   DailiesResponse,
+  HallIslandsResponse,
+  HallPlayersResponse,
+  IslandKind,
+  IslandSort,
+  MakerStats,
+  PlayerSort,
   ErrorResponse,
   FollowResponse,
   InitResponse,
@@ -17,6 +24,8 @@ import { runLevel } from '../../shared/sim';
 import { checkLevel } from '../../shared/validate';
 import {
   MADE_PER_DAY,
+  claimMade,
+  releaseMade,
   clearCount,
   createIsland,
   getBestMoves,
@@ -25,22 +34,30 @@ import {
   getStars,
   getStreak,
   isNewcomer,
+  unmetThings,
+  markMet,
   markPushed,
+  islandCounts,
   latestIslands,
   leaderboard,
   listIsland,
-  madeToday,
   myRow,
   parseMoves,
   playerCount,
   puzzleIdForPost,
+  noteTurn,
   recordRun,
+  settleLeftRun,
   standing,
 } from '../core/game';
 import { journeyRoutes, trackEnd, trackTurn } from '../core/journey';
 import { createIslandPost, scoreThread } from '../core/post';
 import { count, countRun } from '../core/stats';
 import { noteDailyPost, recentDailies } from '../core/dailies';
+import { cameoFor, parseNames } from '../core/cameo';
+import { dailyNumber, dayBefore, todayId } from '../core/days';
+import { hallPostId, islandBoard, playerBoard } from '../core/hall';
+import { redis } from '@devvit/web/server';
 import { follow, isFollowing, updatePlayerFlair } from '../core/social';
 
 export const api = new Hono();
@@ -55,21 +72,71 @@ const current = async () => {
   return { username: username ?? null, puzzle: await getPuzzle(pid) };
 };
 
+/** On today's daily: how it went for a player who was a slime on yesterday's. */
+const yesterdayFor = async (pid: string, user: string): Promise<(Cameo & { number: number }) | null> => {
+  if (pid !== todayId()) return null;
+  const day = dayBefore(pid);
+  const cameo = await cameoFor(day, parseNames((await redis.hGet(`puzzle:${day}`, 'names')) ?? undefined), user);
+  return cameo ? { ...cameo, number: await dailyNumber(day) } : null;
+};
+
+/** On an island this player made: how it's going. */
+const makerFor = async (puzzle: Awaited<ReturnType<typeof getPuzzle>>, user: string): Promise<MakerStats | null> => {
+  if (puzzle.by !== user) return null;
+  const foes = puzzle.level.foes.length;
+  const [players, clears, firstTry] = await Promise.all([
+    playerCount(puzzle.id),
+    clearCount(puzzle.id, foes),
+    redis.hGet(`first:${puzzle.id}`, String(foes)),
+  ]);
+  return { players, clears, firstTryClears: Math.max(0, Number(firstTry ?? 0) || 0) };
+};
+
 api.get('/init', async (c) => {
   const { username, puzzle } = await current();
-  await count(puzzle.id, c.req.query('from') === 'card' ? 'views' : 'opens');
-  const [players, clears, leaders] = await Promise.all([playerCount(puzzle.id), clearCount(puzzle.id, puzzle.level.foes.length), leaderboard(puzzle.id, 0, 0)]);
-  await noteDailyPost(context.postId, puzzle.id).catch((error: unknown) => console.warn('noting the daily post failed', error));
+  // The feed card is seen far more than the post is opened: it gets only what it shows,
+  // with the island's player counts from a short-lived copy.
+  const card = c.req.query('from') === 'card';
+  const [{ players, clears }, leaders, hall] = await Promise.all([
+    islandCounts(puzzle.id, puzzle.level.foes.length),
+    card ? Promise.resolve([]) : leaderboard(puzzle.id, 0, 0),
+    card ? Promise.resolve(null) : hallPostId().catch(() => null),
+    count(puzzle.id, card ? 'views' : 'opens'),
+    noteDailyPost(context.postId, puzzle.id).catch((error: unknown) => console.warn('noting the daily post failed', error)),
+  ]);
   const base = { username, puzzle, players, clears, best: leaders[0] ?? null, subreddit: context.subredditName ?? '' };
-  if (!username) return c.json<InitResponse>({ ...base, streak: 0, stars: 0, standing: null, following: false, newcomer: true });
-  const [mine, streak, stars, following] = await Promise.all([getMine(puzzle.id, username), getStreak(username), getStars(username), isFollowing(username)]);
+  const hallUrl = hall && context.subredditName ? `https://reddit.com/r/${context.subredditName}/comments/${hall}` : null;
+  const none = { cameo: null, yesterday: null, maker: null, hallUrl };
+  if (!username) return c.json<InitResponse>({ ...base, ...none, streak: 0, stars: 0, standing: null, following: false, newcomer: true, unmet: card ? [] : await unmetThings(null, puzzle.level) });
+  if (card) {
+    const [mine, streak, stars, cameo] = await Promise.all([getMine(puzzle.id, username), getStreak(username), getStars(username), cameoFor(puzzle.id, puzzle.names, username)]);
+    // The card shows only your best: no rank, rival or spread.
+    const standing = mine ? { mine, rank: null, players, firstTries: [], top: [], rival: null } : null;
+    return c.json<InitResponse>({ ...base, ...none, cameo, streak, stars, standing, following: false, newcomer: false, unmet: [] });
+  }
+  // A run left part way last time (the post was reloaded) counts as it stood.
+  await settleLeftRun(puzzle, username).catch((error: unknown) => console.warn('settling a left run failed', error));
+  const [mine, streak, stars, following, cameo, yesterday, maker] = await Promise.all([
+    getMine(puzzle.id, username),
+    getStreak(username),
+    getStars(username),
+    isFollowing(username),
+    cameoFor(puzzle.id, puzzle.names, username),
+    yesterdayFor(puzzle.id, username),
+    makerFor(puzzle, username),
+  ]);
   return c.json<InitResponse>({
     ...base,
     streak,
     stars,
     following,
+    cameo,
+    yesterday,
+    maker,
+    hallUrl,
     standing: mine ? await standing(puzzle, username, mine) : null,
     newcomer: await isNewcomer(username, mine),
+    unmet: await unmetThings(username, puzzle.level),
   });
 });
 
@@ -82,8 +149,9 @@ api.post('/turn', async (c) => {
   const r = runLevel(puzzle.level, moves);
   if (moves.length === 1) {
     await count(puzzle.id, 'started');
-    if (username) await markPushed(username);
+    if (username) await Promise.all([markPushed(username), markMet(username, puzzle.level)]);
   }
+  if (username) await noteTurn(puzzle, username, moves);
   await trackTurn(c, puzzle, r.turnsPlayed, r.outs);
   return c.json({ ok: true });
 });
@@ -131,10 +199,10 @@ api.get('/replay', async (c) => {
 api.post('/levels', async (c) => {
   const username = await reddit.getCurrentUsername();
   if (!username) return fail(c, 'Log in to post an island', 401);
-  if ((await madeToday(username)) >= MADE_PER_DAY) return fail(c, `That’s ${MADE_PER_DAY} islands today. Post more tomorrow`);
   const body = await c.req.json<{ level?: unknown; solution?: unknown }>().catch(() => ({ level: null, solution: null }));
   const checked = checkLevel(body.level, body.solution);
   if (!checked.ok) return fail(c, checked.error);
+  if (!(await claimMade(username))) return fail(c, `That’s ${MADE_PER_DAY} islands today. Post more tomorrow`);
   try {
     const puzzle = await createIsland(checked.level, username);
     const post = await createIslandPost(puzzle);
@@ -143,6 +211,7 @@ api.post('/levels', async (c) => {
     return c.json<MakeResponse>({ ok: true, url });
   } catch (error) {
     console.error('posting an island failed', error);
+    await releaseMade(username).catch(() => undefined);
     return fail(c, 'Couldn’t post the island. Try again');
   }
 });
@@ -155,6 +224,25 @@ api.get('/dailies', async (c) => {
   return c.json<DailiesResponse>(
     await recentDailies(context.postId, username ?? null, (postId) => `https://reddit.com/r/${sub}/comments/${postId}`)
   );
+});
+
+// The leaderboard post.
+const PLAYER_SORTS: PlayerSort[] = ['pushed', 'stars', 'streak', 'firsts'];
+const ISLAND_SORTS: IslandSort[] = ['new', 'played', 'hardest'];
+const ISLAND_KINDS: IslandKind[] = ['all', 'daily', 'player'];
+const pick = <T extends string>(options: T[], value: string | undefined): T => options.find((o) => o === value) ?? options[0]!;
+
+api.get('/hall/players', async (c) => {
+  const username = await reddit.getCurrentUsername();
+  return c.json<HallPlayersResponse>(await playerBoard(pick(PLAYER_SORTS, c.req.query('sort')), username ?? null));
+});
+
+api.get('/hall/islands', async (c) => {
+  const sub = context.subredditName;
+  if (!sub) return c.json<HallIslandsResponse>({ rows: [] });
+  return c.json<HallIslandsResponse>({
+    rows: await islandBoard(pick(ISLAND_SORTS, c.req.query('sort')), pick(ISLAND_KINDS, c.req.query('kind')), sub),
+  });
 });
 
 // The newest player-made islands, for the results sheet.

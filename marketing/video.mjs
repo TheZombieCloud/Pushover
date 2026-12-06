@@ -52,8 +52,8 @@ if (!pick) throw new Error('no island cleared in two pushes');
 
 const page = await context.newPage();
 await page.goto(pathToFileURL(join(here, 'video.html')).href);
-// newcomer=0: no first-time hand or preview, so the video shows plain play.
-await page.evaluate((url) => window.V.load(url), `${base}/game.html?s=fresh&newcomer=0&day=${pick.day}&week=${pick.week}`);
+// newcomer=0 and met=1: no first-time hand, preview or item labels, so the video shows plain play.
+await page.evaluate((url) => window.V.load(url), `${base}/game.html?s=fresh&newcomer=0&met=1&day=${pick.day}&week=${pick.week}`);
 const game = page.frameLocator('#game');
 await game.getByRole('button', { name: /^Play$/ }).waitFor();
 await page.evaluate(() => document.fonts.ready);

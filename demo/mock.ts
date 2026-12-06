@@ -8,14 +8,23 @@
  *   ?week=N      a later island from the same weekday tier
  *   ?old=1       this is an older daily (results link to today's)
  *   ?clears=N    players who cleared it (default 4; the feed card's dare)
+ *   ?names=1     some foes are real players (?me=1: you are one of them)
+ *   ?yesterday=1 you were a slime on yesterday's island   ?maker=1 you made this island
+ *   ?thing=mud   an island featuring that thing (see shared/props.ts); ?seed=N for another
  */
-import type { DailiesResponse, InitResponse, IslandLink, LeaderboardRow, Mine, Puzzle, Standing } from '../src/shared/api';
+import { peekOf } from '../src/shared/api';
+import type { DailiesResponse, HallIslandsResponse, HallPlayersResponse, InitResponse, IslandLink, IslandRow, PlayerRow, LeaderboardRow, Mine, Puzzle, Standing } from '../src/shared/api';
 import { WEEKDAYS, dailyPoolLevel, playable } from '../src/shared/pool';
 import type { PoolLevel } from '../src/shared/pool';
 import { AIM_MOVES, STAY, createState, isGround, isValidMove, playTurn, runLevel } from '../src/shared/sim';
 import type { Fence, FoeKind, Level, Move, Rock, Spot } from '../src/shared/sim';
+import { generate } from '../src/shared/gen';
+import { knocksOf, totalOf } from '../src/shared/points';
+import { THING_KINDS } from '../src/shared/props';
+import type { ThingKind } from '../src/shared/props';
 import { solve } from '../src/shared/solve';
-import { twistOf } from '../src/shared/twist';
+import { teach } from '../src/shared/show';
+import { thingsOf, twistOf } from '../src/shared/twist';
 import { checkLevel } from '../src/shared/validate';
 
 const LATENCY_MS = 200;
@@ -31,8 +40,32 @@ const dayId = (() => {
   return d.toISOString().slice(0, 10);
 })();
 
-const pool: PoolLevel = dailyPoolLevel(dayId);
-const puzzle: Puzzle = { id: dayId, number: 12, weekday: WEEKDAYS[(new Date(dayId).getUTCDay() + 6) % 7]!, level: playable(pool), by: null };
+/** A fresh island featuring one thing (two with `also`), solved so the demo has a line to replay. */
+const withThing = (kind: ThingKind, from: number, also?: ThingKind): PoolLevel | null => {
+  for (let seed = from; seed < from + 4000; seed++) {
+    const raw = generate(seed, { foes: 3, turns: 4, thing: kind, ...(also ? { also } : {}) });
+    if (!raw) continue;
+    const best = solve(raw, 8);
+    if (best.score < 3 || best.moves.length < 2) continue;
+    // Like the daily islands: the feed card must show the thing at work.
+    const show = teach(raw);
+    if (!show?.used) continue;
+    return { ...raw, par: best.score, star: 'spare', id: `demo-${kind}`, tier: 2, rate: 0, solution: best.moves, show: show.move };
+  }
+  return null;
+};
+const featured = THING_KINDS.find((k) => k === q.get('thing'));
+const partner = THING_KINDS.find((k) => k === q.get('also'));
+const pool: PoolLevel = (featured && withThing(featured, Number(q.get('seed') ?? 1), partner)) || dailyPoolLevel(dayId);
+const names = q.get('names') === '1' ? ['moss_wrangler', q.get('me') === '1' ? 'you' : 'jellybean_jo', 'cliffhanger42'] : null;
+const puzzle: Puzzle = {
+  id: dayId,
+  number: 12,
+  weekday: WEEKDAYS[(new Date(dayId).getUTCDay() + 6) % 7]!,
+  level: playable(pool),
+  by: null,
+  ...(names ? { names: playable(pool).foes.map((_, i) => names[i] ?? null) } : {}),
+};
 const foes = puzzle.level.foes.length;
 
 // Make-believe crowd: first-try scores skew low; a few got everything.
@@ -56,10 +89,19 @@ const islands: IslandLink[] = [
 ];
 
 const top = (): LeaderboardRow[] =>
-  NAMES.map((username, i) => ({ rank: i + 1, username, score: Math.max(0, foes - Math.floor(i / 3)), bestAt: 1 + (i % 4), avatar: null }));
+  NAMES.map((username, i) => {
+    const score = Math.max(0, foes - Math.floor(i / 3));
+    // Points: the leaders' hardest-hitting runs, then less for each place down.
+    const points = Math.round(score * (330 - (i % 3) * 45));
+    // ?lbold=1: an island from before points, where one old best run couldn't be replayed.
+    return { rank: i + 1, username, score, avatar: null, stars: [120, 64, 31, 14, 9, 3, 1, 0][i % 8] ?? 0, ...(q.get('lbold') === '1' && i === 4 ? {} : { points }) };
+  });
+
+// Your best run's points (the server doesn't keep points yet; the demo ranks by them).
+let minePoints = scenario === 'played' ? totalOf(knocksOf(puzzle.level, earlier)) : 0;
 
 const rankOf = (m: Mine) => {
-  const better = top().filter((r) => r.score > m.best || (r.score === m.best && r.bestAt < m.bestAt)).length;
+  const better = top().filter((r) => r.score > m.best || (r.score === m.best && (r.points ?? 0) > minePoints)).length;
   return better + 1 + (m.best < foes ? 300 - m.best * 60 : 0);
 };
 
@@ -87,7 +129,8 @@ const dailies = (): DailiesResponse => ({
 });
 
 const init = (): InitResponse => ({
-  username: 'you',
+  // ?guest=1: someone not logged in to Reddit.
+  username: q.get('guest') === '1' ? null : 'you',
   puzzle,
   streak,
   stars,
@@ -98,7 +141,46 @@ const init = (): InitResponse => ({
   subreddit: 'PushoverGame',
   following: false,
   newcomer: scenario === 'fresh' && !mine && q.get('newcomer') !== '0',
+  // The island's things, as someone meeting them for the first time (?met=1: already met).
+  unmet: q.get('met') === '1' ? [] : thingsOf(playable(pool)),
+  cameo: q.get('me') === '1' ? { knockedBy: 18, players: PLAYERS } : null,
+  yesterday: q.get('yesterday') === '1' ? { number: 11, knockedBy: 23, players: 41 } : null,
+  maker: q.get('maker') === '1' ? { players: 41, clears: 3, firstTryClears: 1 } : null,
+  hallUrl: 'https://www.reddit.com/r/PushoverGame/comments/hall',
 });
+
+// The leaderboard post: made-up players and islands.
+const HALL_PLAYERS: PlayerRow[] = [
+  ['moss_wrangler', 31, 96, 12, 4],
+  ['jellybean_jo', 24, 88, 9, 3],
+  ['cliffhanger42', 22, 71, 14, 2],
+  ['gloopy', 17, 64, 6, 1],
+  ['sunset_sam', 12, 40, 5, 1],
+  ['puddle_duck', 9, 37, 3, 0],
+  ['tumbleweed', 6, 22, 4, 0],
+  ['okra_okay', 3, 15, 2, 0],
+].map(([username, stars, pushed, streak, firsts], i) => ({ rank: i + 1, username: String(username), avatar: null, stars: Number(stars), pushed: Number(pushed), streak: Number(streak), firsts: Number(firsts) }));
+const peekFor = (day: string) => peekOf(playable(dailyPoolLevel(day)));
+const HALL_ISLANDS: IslandRow[] = [
+  { url: 'https://www.reddit.com/r/PushoverGame/comments/d14', title: 'No. 14 · Friday', daily: true, foes: 4, turns: 4, players: 12, clears: 2, at: 14, peek: peekFor('2026-11-20') },
+  { url: 'https://www.reddit.com/r/PushoverGame/comments/i3', title: 'by u/cliffhanger42', daily: false, foes: 4, turns: 3, players: 19, clears: 1, at: 13.5, peek: peekFor('2026-11-24') },
+  { url: 'https://www.reddit.com/r/PushoverGame/comments/d13', title: 'No. 13 · Thursday', daily: true, foes: 5, turns: 4, players: 30, clears: 6, at: 13, peek: peekFor('2026-11-19') },
+  { url: 'https://www.reddit.com/r/PushoverGame/comments/d12', title: 'No. 12 · Wednesday', daily: true, foes: 3, turns: 4, players: 41, clears: 22, at: 12, peek: peekFor('2026-11-18') },
+  { url: 'https://www.reddit.com/r/PushoverGame/comments/i2', title: 'by u/gloopy', daily: false, foes: 3, turns: 2, players: 8, clears: 5, at: 11.5, peek: peekFor('2026-11-22') },
+  { url: 'https://www.reddit.com/r/PushoverGame/comments/d11', title: 'No. 11 · Tuesday', daily: true, foes: 4, turns: 4, players: 32, clears: 4, at: 11, peek: peekFor('2026-11-17') },
+].map((r) => ({ ...r, foes: r.peek.foes.length }));
+const hallPlayers = (sort: string): HallPlayersResponse => {
+  const key = sort === 'stars' || sort === 'streak' || sort === 'firsts' ? sort : 'pushed';
+  const rows = [...HALL_PLAYERS].sort((a, b) => b[key] - a[key]).filter((r) => r[key] > 0).map((r, i) => ({ ...r, rank: i + 1 }));
+  return { rows, you: { rank: 23, username: 'you', avatar: null, stars: 1, pushed: 5, streak: 2, firsts: 0 }, me: 'you' };
+};
+const hallIslands = (sort: string, kind: string): HallIslandsResponse => {
+  const rate = (r: IslandRow) => (r.players >= 3 ? r.clears / r.players : 2);
+  const rows = HALL_ISLANDS.filter((r) => kind === 'all' || (kind === 'daily') === r.daily).sort((a, b) =>
+    sort === 'played' ? b.players - a.players : sort === 'hardest' ? rate(a) - rate(b) : b.at - a.at
+  );
+  return { rows };
+};
 
 type Reply = { status: number; body: unknown };
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -113,6 +195,8 @@ const handle = (path: string, body: Record<string, unknown>): Reply => {
     case 'turn':
       return ok({ ok: true });
     case 'run': {
+      // ?failrun=1: the server can't be reached when a run is sent.
+      if (q.get('failrun') === '1') return err('Couldn’t reach the server');
       const raw = body.moves;
       if (!Array.isArray(raw) || !raw.every(isValidMove)) return err('Bad moves');
       const moves: Move[] = raw;
@@ -120,7 +204,9 @@ const handle = (path: string, body: Record<string, unknown>): Reply => {
       if (!result.complete) return err('That run isn’t finished');
       const prev = mine;
       const runs = (prev?.runs ?? 0) + 1;
-      const improved = !prev || result.score > prev.best;
+      const points = totalOf(knocksOf(puzzle.level, moves));
+      const improved = !prev || result.score > prev.best || (result.score === prev.best && points > minePoints);
+      if (improved) minePoints = points;
       mine = {
         best: improved ? result.score : prev.best,
         firstTry: prev ? prev.firstTry : result.score,
@@ -155,9 +241,22 @@ const handle = (path: string, body: Record<string, unknown>): Reply => {
       return ok({ islands: islands.slice(0, 3) });
     case 'dailies':
       return ok(dailies());
+    case 'hall/players':
+      return ok(hallPlayers(new URLSearchParams(path.split('?')[1] ?? '').get('sort') ?? 'pushed'));
+    case 'hall/islands': {
+      const p = new URLSearchParams(path.split('?')[1] ?? '');
+      return ok(hallIslands(p.get('sort') ?? 'new', p.get('kind') ?? 'all'));
+    }
     case 'leaderboard': {
       const s = standing();
-      return ok({ rows: top(), you: s && s.rank ? { rank: s.rank, username: 'you', score: s.mine.best, bestAt: s.mine.bestAt, avatar: null } : null });
+      // You, in your place among the leaders.
+      const order = (r: LeaderboardRow) => r.score * 1e6 + (r.points ?? r.score * 100 - 1);
+      const listed = [...top(), ...(s?.rank ? [{ rank: 0, username: 'you', score: s.mine.best, avatar: null, stars, points: minePoints }] : [])]
+        .sort((x, y) => order(y) - order(x))
+        .map((r, i) => ({ ...r, rank: i + 1 }))
+        .slice(0, NAMES.length);
+      if (listed.some((r) => r.username === 'you')) return ok({ rows: listed, you: listed.find((r) => r.username === 'you') ?? null });
+      return ok({ rows: listed, you: s && s.rank ? { rank: s.rank, username: 'you', score: s.mine.best, avatar: null, stars, points: minePoints } : null });
     }
     case 'share':
       return ok({ ok: true, commentUrl: null });
@@ -263,4 +362,4 @@ const holeMove = ((): Move | null => {
 const fallMove: Move = [...AIM_MOVES].reverse().find((m) => runLevel(puzzle.level, [m]).fell) ?? STAY;
 
 // For the recorder: today's stored solution, so it can autoplay a strong run.
-Object.assign(window, { __demo: { solution: Array.from({ length: pool.turns }, (_, i) => pool.solution[i] ?? STAY), par: pool.par, foes, turns: pool.turns, kinds: new Set(puzzle.level.foes.map((f) => f.kind)).size, star: puzzle.level.star ?? null, solveDraft, holeMove, fallMove } });
+Object.assign(window, { __demo: { level: puzzle.level, solution: Array.from({ length: pool.turns }, (_, i) => pool.solution[i] ?? STAY), par: pool.par, foes, turns: pool.turns, kinds: new Set(puzzle.level.foes.map((f) => f.kind)).size, star: puzzle.level.star ?? null, solveDraft, holeMove, fallMove } });

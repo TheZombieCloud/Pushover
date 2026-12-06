@@ -4,7 +4,9 @@ import { WEEKDAY_NAMES, WEEKDAYS } from '../../shared/pool';
 import { twistOf } from '../../shared/twist';
 import { noteDailyPost } from './dailies';
 import { dayBefore } from './days';
-import { getPuzzle, linkPost, randomTestPuzzle, savePuzzle, todayId } from './game';
+import { getPuzzle, getStars, getStreak, linkPost, randomTestPuzzle, savePuzzle, todayId } from './game';
+import { updatePlayerFlair } from './social';
+import { crown, crownedOn } from './tally';
 import { yesterdaysDare } from './stats';
 
 const dayName = (short: string) => WEEKDAY_NAMES[WEEKDAYS.findIndex((d) => d === short)] ?? short;
@@ -163,6 +165,16 @@ export const createDailyPost = async () => {
   );
   await redis.set(`posted:${puzzle.id}`, post.id);
   await flairDailyPost(post.id);
+  // Yesterday's #1 is crowned. Flairs change for the day: yesterday's #1 and today's
+  // slimes get their highlight; the day before's #1 and yesterday's slimes lose theirs.
+  const day = dayBefore(puzzle.id);
+  const [yesterday, top, lastTop] = await Promise.all([
+    getPuzzle(day).catch(() => null),
+    crown(day).then((c) => c ?? crownedOn(day)).catch(() => null),
+    crownedOn(dayBefore(day)).catch(() => null),
+  ]);
+  const named = new Set([...(puzzle.names ?? []), ...(yesterday?.names ?? []), top, lastTop].filter((n): n is string => !!n));
+  for (const name of named) await updatePlayerFlair(name, await getStreak(name), await getStars(name));
   return post;
 };
 
@@ -181,12 +193,8 @@ export const ensureDailyPost = async (): Promise<string | null> => {
     if (isPostId(existing)) await flairDailyPost(existing); // makes up for a failed or missing flair
     return null;
   }
-  // From before this record was kept: a day whose island is already frozen has been
-  // posted (the island is frozen when its post is made).
-  if (await redis.hGet(`puzzle:${day}`, 'level')) {
-    await redis.set(key, 'earlier');
-    return null;
-  }
+  // (Today's island may already be frozen without a post: anything that asks for today's
+  // island freezes it. Only posted:{day} says the post is up.)
   const claim = `pending:${Date.now()}:${Math.random()}`;
   await redis.set(key, claim, { nx: true });
   if ((await redis.get(key)) !== claim) return null;

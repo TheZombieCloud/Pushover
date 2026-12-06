@@ -1,5 +1,8 @@
-import { BUMPER_R, CELL, COLS, FOE_KINDS, RADIUS, ROCK_SIZES, ROWS, createState, isGround, outs, playTurn } from './sim.ts';
+import { BUMPER_R, CELL, COLS, FOE_KINDS, RADIUS, ROCK_SIZES, ROWS, createState, isGround, outs, playTurn, reachOf } from './sim.ts';
 import type { Fence, Foe, FoeKind, Level, Rock, Spot } from './sim.ts';
+import { DIR } from './dirs.ts';
+import { PROP_SPECS } from './props.ts';
+import type { Prop, PropKind, ThingKind } from './props.ts';
 import { edgeDistance } from './solve.ts';
 
 /*
@@ -149,6 +152,42 @@ export type GenOptions = {
   crumble?: boolean;
   /** How many of the foes are bombs. */
   bombs?: number;
+  /** The island's featured thing (see props.ts). */
+  thing?: ThingKind;
+  /** A second thing alongside it, for later in the week. */
+  also?: ThingKind;
+};
+
+/** Things that come as one: big, or strong enough that two would be too much. */
+const ONE_ONLY: ThingKind[] = ['magnet', 'blackhole', 'ufo', 'fan', 'cannon', 'dragon', 'cloud', 'tornado'];
+
+/**
+ * What a thing that points a way reaches in front of it, which must all be grass so
+ * it never faces the sea: [how far ahead, how wide either side]. A dragon's flames,
+ * a fan's wind, and the first stretch of the slide a cannon, arrow or glove sends you
+ * on. Logs and lava cracks reach both ways and are kept on the grass by their room;
+ * clouds and tornadoes by where they drift (reachOf).
+ */
+const lane = (kind: PropKind): [number, number] | null => {
+  const spec = PROP_SPECS[kind];
+  if (spec.doom?.ahead) return [spec.doom.ahead + (spec.doom.bar ?? 0) + spec.doom.r, spec.doom.r];
+  if (spec.beam) return [spec.beam.len, spec.beam.half];
+  if (kind === 'cannon' || kind === 'arrow' || kind === 'glove') return [30, 0];
+  return null;
+};
+
+/** Whether everything `kind` reaches from `p` facing `d` is on the grass. */
+const facesGrass = (ground: string[], kind: PropKind, p: Spot, d: number): boolean => {
+  const reach = lane(kind);
+  if (!reach) return true;
+  const [ux, uy] = DIR[d % DIR.length]!;
+  const steps = Math.ceil(reach[0] / 3);
+  for (let i = 0; i <= steps; i++) {
+    const t = (reach[0] * i) / steps;
+    for (const side of reach[1] ? [-reach[1], 0, reach[1]] : [0])
+      if (!isGround(ground, p.x + ux * t - uy * side, p.y + uy * t + ux * side)) return false;
+  }
+  return true;
 };
 
 /** A raw level (par 0); the pool builder solves and filters it. */
@@ -174,11 +213,14 @@ export const generate = (seed: number, opt: GenOptions): Level | null => {
     }
     return null;
   };
-  const you = pick(3, []);
+  // The tide eats the coast, so on a tidal island everyone starts further in.
+  const featured = [opt.thing, opt.also].flatMap((k) => (k ? [k] : []));
+  const inland = featured.includes('tide') ? 2 : 0;
+  const you = pick(3 + inland, []);
   if (!you) return null;
   const spots: Spot[] = [you];
   for (let i = 0; i < opt.foes; i++) {
-    const s = pick(i < 2 ? 1 : 2, spots);
+    const s = pick((i < 2 ? 1 : 2) + inland, spots);
     if (!s) return null;
     spots.push(s);
   }
@@ -269,6 +311,43 @@ export const generate = (seed: number, opt: GenOptions): Level | null => {
   }
   const wind = opt.wind ? int(r, 0, 7) * 9 : undefined;
 
+  // The featured things: island-wide, or one to three of each on the grass, well
+  // inside, clear of every slime and of everything else placed.
+  const props: Prop[] = [];
+  for (const thing of featured) {
+    if (thing === 'tide' || thing === 'jelly') continue;
+    const spec = PROP_SPECS[thing];
+    // Portals come in pairs.
+    const need = thing === 'portal' ? 2 : 1;
+    const want = thing === 'portal' ? 2 : ONE_ONLY.includes(thing) ? 1 : int(r, 1, featured.length > 1 ? 2 : 3);
+    const fits = (p: Spot) =>
+      [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dy]) => isGround(ground, p.x + dx! * (spec.room + 2), p.y + dy! * (spec.room + 2)));
+    let placed = 0;
+    for (let tries = 0; tries < 400 && placed < want; tries++) {
+      const [rr, c] = cells[int(r, 0, cells.length - 1)]!;
+      if ((edge[rr]![c] ?? 0) < 2) continue;
+      const at = center(rr, c);
+      // Facing somewhere across the island, never out to sea.
+      let d: number | undefined;
+      if (spec.aimed) {
+        const first = int(r, 0, 7);
+        for (let k = 0; k < 8 && d === undefined; k++) {
+          const way = ((first + k * 3) % 8) * 9; // 3 is coprime with 8: every way once
+          if (facesGrass(ground, thing, at, way)) d = way;
+        }
+        if (d === undefined) continue;
+      }
+      const p: Prop = { kind: thing, ...at, ...(d !== undefined ? { d } : {}) };
+      if (!fits(p) || !reachOf(p, opt.turns).every((s) => isGround(ground, s.x, s.y))) continue;
+      if (spots.some((s) => dist(s, p) < RADIUS + spec.room + 8)) continue;
+      if (rocks.some((o) => dist(o, p) < o.r + spec.room + RADIUS * 2 + 4)) continue;
+      if (bumpers.some((o) => dist(o, p) < BUMPER_R + spec.room + RADIUS * 2 + 4)) continue;
+      if (props.some((o) => dist(o, p) < PROP_SPECS[o.kind].room + spec.room + RADIUS * 2 + (thing === 'portal' && o.kind === 'portal' ? 40 : 4))) continue;
+      props.push(p);
+      placed++;
+    }
+    if (placed < need) return null;
+  }
   // The cast: always a chaser, a dodger once there is room for one, at most one
   // mirror, any bombs asked for, and the rest a mix. Dealt to the spots in a
   // shuffled order.
@@ -299,6 +378,10 @@ export const generate = (seed: number, opt: GenOptions): Level | null => {
     ...(fences.length ? { fences } : {}),
     ...(opt.ice ? { ice: true } : {}),
     ...(wind !== undefined ? { wind } : {}),
+    ...(props.length ? { props } : {}),
+    ...(featured.includes('tide') ? { tide: true } : {}),
+    ...(featured.includes('jelly') ? { jelly: true } : {}),
+    wits: 1,
   };
   // Left alone, the foes should not knock each other off.
   const state = createState(level);
